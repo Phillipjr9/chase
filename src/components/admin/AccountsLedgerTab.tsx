@@ -237,6 +237,7 @@ export const AccountsTab: React.FC<AccountsProps> = ({
   const [newAccountNumber, setNewAccountNumber] = useState('');
   const [newEmployer, setNewEmployer] = useState('');
   const [useCustomEmployer, setUseCustomEmployer] = useState(false);
+  const [customEmployerIds, setCustomEmployerIds] = useState<Record<string, boolean>>({});
   const [selectedAccountIds, setSelectedAccountIds] = useState<string[]>([]);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [bulkDeleteConfirm, setBulkDeleteConfirm] = useState('');
@@ -915,22 +916,47 @@ export const AccountsTab: React.FC<AccountsProps> = ({
                       <span className="block text-[10.5px] font-semibold text-gray-500 dark:text-gray-400 mb-1">
                         Employer (Plan Sponsor)
                       </span>
-                      <TextInput
-                        list={`employers-${account.id}`}
-                        placeholder="Choose or type an employer"
-                        value={draft.employer}
-                        onChange={(e) =>
+                      <SelectInput
+                        className="w-full"
+                        value={customEmployerIds[account.id] ? '__custom__' : draft.employer}
+                        onChange={(e) => {
+                          const value = e.target.value;
+                          setCustomEmployerIds((prev) => ({
+                            ...prev,
+                            [account.id]: value === '__custom__',
+                          }));
                           setDrafts((prev) => ({
                             ...prev,
-                            [account.id]: { ...draft, employer: e.target.value },
-                          }))
-                        }
-                      />
-                      <datalist id={`employers-${account.id}`}>
+                            [account.id]: { ...draft, employer: value === '__custom__' ? '' : value },
+                          }));
+                        }}
+                      >
+                        <option value="">Not set</option>
                         {EMPLOYER_PRESETS.map((employer) => (
-                          <option key={employer} value={employer} />
+                          <option key={employer} value={employer}>
+                            {employer}
+                          </option>
                         ))}
-                      </datalist>
+                        {draft.employer &&
+                          !customEmployerIds[account.id] &&
+                          !EMPLOYER_PRESETS.includes(draft.employer) && (
+                            <option value={draft.employer}>{draft.employer}</option>
+                          )}
+                        <option value="__custom__">Custom employer…</option>
+                      </SelectInput>
+                      {customEmployerIds[account.id] && (
+                        <TextInput
+                          className="mt-1.5"
+                          placeholder="Enter employer name"
+                          value={draft.employer}
+                          onChange={(e) =>
+                            setDrafts((prev) => ({
+                              ...prev,
+                              [account.id]: { ...draft, employer: e.target.value },
+                            }))
+                          }
+                        />
+                      )}
                     </label>
                   )}
                   <label className="block">
