@@ -260,6 +260,32 @@ export const BrandLogo: React.FC<{
   );
 };
 
+/** Official J.P. Morgan wordmark on a crisp tile — used for 401(k) plan accounts */
+export const RetirementPlanLogo: React.FC<{ size?: 'sm' | 'md' | 'lg'; className?: string }> = ({
+  size = 'md',
+  className = '',
+}) => {
+  const box =
+    size === 'lg'
+      ? 'w-[68px] h-[44px] px-1.5'
+      : size === 'sm'
+        ? 'w-9 h-9 p-1.5'
+        : 'w-11 h-11 p-2';
+  return (
+    <span
+      className={`${box} ${className} rounded-[5px] bg-white border border-[#E4E6E8] flex items-center justify-center shrink-0 overflow-hidden`}
+      title="J.P. Morgan Retirement Plan Services"
+    >
+      <img
+        src={CHASE_ASSETS.subBrands.jpmwm}
+        alt="J.P. Morgan"
+        className="max-w-full max-h-full object-contain"
+        draggable={false}
+      />
+    </span>
+  );
+};
+
 /** Official Zelle® logo */
 export const ZelleLogo: React.FC<{ className?: string }> = ({ className = 'h-[20px] w-auto' }) => (
   <img src={CHASE_ASSETS.subBrands.zelle} alt="Zelle" className={className} draggable={false} />

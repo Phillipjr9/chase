@@ -36,6 +36,7 @@ import {
   BrandLogo,
   ZelleLogo,
   JpmwmLogo,
+  RetirementPlanLogo,
   cardProductFor,
   iconForAccountType,
 } from './ChaseAssets';
@@ -1135,6 +1136,8 @@ export const BankingDashboard: React.FC<Props> = ({
                             <div className="flex items-center gap-3 sm:gap-4 px-4 py-3.5 hover:bg-[#FAFBFC]">
                               {account.type === 'credit-card' || account.type === 'checking' ? (
                                 <CardArt account={account} className="w-[70px] h-[44px]" />
+                              ) : account.type === '401k' ? (
+                                <RetirementPlanLogo size="lg" className="w-[70px] h-[44px]" />
                               ) : (
                                 <span className="w-[70px] h-[44px] rounded-[5px] bg-[#EEF3F8] flex items-center justify-center shrink-0">
                                   {accountIcon(account.type)}
@@ -1159,6 +1162,7 @@ export const BankingDashboard: React.FC<Props> = ({
                                 </span>
                                 <span className="block text-[12px]" style={{ color: MUTED }}>
                                   Account ending in {account.mask}
+                                  {account.type === '401k' && account.employer?.trim() ? ` · ${account.employer.trim()}` : ''}
                                   {account.type === 'credit-card' && account.creditLimit
                                     ? ` · Available credit ${fmtMoney(Math.max(0, account.creditLimit - account.balance))}`
                                     : (account.type === 'auto-loan' || account.type === 'mortgage') && account.monthlyPayment
@@ -1518,7 +1522,14 @@ export const BankingDashboard: React.FC<Props> = ({
 
                   {showDetails && (
                     <dl className="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-4 border-t pt-4 max-w-[620px]" style={{ borderColor: LINE }}>
-                      {(isLoan(selected)
+                      {(selected.type === '401k'
+                        ? [
+                            { k: 'Retirement balance', v: fmtMoney(selected.balance) },
+                            { k: 'Plan sponsor', v: selected.employer?.trim() || 'J.P. Morgan Retirement Plan Services' },
+                            { k: 'Estimated annual return', v: `${selected.apr ?? 7}%` },
+                            { k: 'Vesting', v: '100% vested' },
+                          ]
+                        : isLoan(selected)
                         ? [
                             { k: 'Remaining balance', v: fmtMoney(selected.balance) },
                             { k: 'Monthly payment', v: fmtMoney(selected.monthlyPayment || 0) },
@@ -1544,6 +1555,9 @@ export const BankingDashboard: React.FC<Props> = ({
                 <div className="flex flex-col items-end gap-4">
                   {(selected.type === 'credit-card' || selected.type === 'checking') && (
                     <CardArt account={selected} className="w-[116px] h-[74px]" />
+                  )}
+                  {selected.type === '401k' && (
+                    <RetirementPlanLogo size="lg" className="w-[116px] h-[74px]" />
                   )}
                   <div className="flex items-center gap-6 sm:gap-8 text-right">
                     {selected.type === 'credit-card' ? (

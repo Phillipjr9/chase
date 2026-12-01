@@ -24,6 +24,8 @@ export interface Account {
   accountNumber?: string;
   balance: number;
   creditLimit?: number;
+  /** 401(k) plan sponsor / employer (retirement accounts only). */
+  employer?: string;
   /** Balance shown on the most recent card statement. */
   statementBalance?: number;
   rewardsPoints?: number;

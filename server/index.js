@@ -2801,8 +2801,10 @@ async function handleApi(req, res, url) {
         const routingNumber = body.routingNumber !== undefined ? cleanText(String(body.routingNumber), 34).replace(/\s/g, '') : '';
         const accountNumber = body.accountNumber !== undefined ? cleanText(String(body.accountNumber), 34).replace(/\s/g, '') : '';
         const accountDigits = accountNumber.replace(/\D/g, '');
+        const employer = cleanText(body.employer == null ? '' : String(body.employer), 80);
         const account = {
           id: uid(), type, name, mask: accountDigits.length >= 4 ? accountDigits.slice(-4) : mask4(), balance: round2(balance),
+          ...(type === '401k' && employer ? { employer } : {}),
           ...(creditLimit !== undefined ? { creditLimit: round2(creditLimit) } : {}),
           ...(openedDate ? { openedDate } : {}),
           ...(routingNumber ? { routingNumber } : {}),
@@ -2819,6 +2821,7 @@ async function handleApi(req, res, url) {
           accountMask: account.mask,
           type,
           balance: account.balance,
+          ...(account.employer ? { employer: account.employer } : {}),
           ...(account.openedDate ? { openedDate: account.openedDate } : {}),
         }, {
           category: 'accounts',
@@ -2840,6 +2843,11 @@ async function handleApi(req, res, url) {
           if (!next.name) return sendJson(res, 400, { error: 'Account name is required.' });
         }
         if (patch.nickname !== undefined) next.nickname = cleanText(patch.nickname, 60);
+        if (patch.employer !== undefined) {
+          const employer = patch.employer === null ? '' : cleanText(String(patch.employer), 80);
+          if (employer) next.employer = employer;
+          else delete next.employer;
+        }
         if (patch.mask !== undefined && /^\d{4}$/.test(String(patch.mask))) next.mask = String(patch.mask);
         if (patch.routingNumber !== undefined) {
           const r = cleanText(String(patch.routingNumber), 34).replace(/\s/g, '');
@@ -3665,15 +3673,27 @@ async function handleApi(req, res, url) {
             deferral = Math.min(deferral, roundAmount(available * 0.5));
             if (deferral < 1) return false;
             checking.balance = roundAmount(Number(checking.balance || 0) - deferral);
-            addTransaction(checking, '401(k) employee deferral · payroll', -deferral, 'Retirement', date);
+            addTransaction(
+              checking,
+              plan.employer ? `401(k) deferral · ${plan.employer} payroll` : '401(k) employee deferral · payroll',
+              -deferral,
+              'Retirement',
+              date
+            );
           }
           plan.balance = roundAmount(Number(plan.balance || 0) + deferral);
-          addTransaction(plan, 'Employee 401(k) contribution · payroll', deferral, 'Retirement', date);
+          addTransaction(
+            plan,
+            plan.employer ? `Employee 401(k) contribution · ${plan.employer}` : 'Employee 401(k) contribution · payroll',
+            deferral,
+            'Retirement',
+            date
+          );
           const matchRate = randomize ? 0.3 + Math.random() * 0.4 : 0.5;
           const match = roundAmount(deferral * matchRate);
           if (match >= 1) {
             plan.balance = roundAmount(Number(plan.balance || 0) + match);
-            addTransaction(plan, 'Employer 401(k) match', match, 'Retirement', date);
+            addTransaction(plan, plan.employer ? `Employer match · ${plan.employer}` : 'Employer 401(k) match', match, 'Retirement', date);
           }
           return true;
         };

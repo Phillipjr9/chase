@@ -151,6 +151,7 @@ Root is the only role with **no `ownerAdminId` filter**. Everything a limited ad
 - **Randomise option** (default on): jitters timing inside each period, rotates the accounts used, reshuffles the event mix, and varies merchants/amounts so repeated runs of the same range produce different, non-repetitive history. Turn it off for a steady, evenly spaced pattern.
 - Realistic behavior: purchases on cards and checking, direct deposits, checking→savings transfers, card payments, and (monthly) loan payments. Generated rows are flagged as simulated (and labeled as such in the ledger and CSV exports).
 - **401(k) retirement plans** receive their own history: payroll deferrals (funded from checking when it is in scope), employer match, and cadence-scaled market gains/losses that respect the plan's APR (default 7%). Plan-scoped runs still generate deferrals without a checking account in scope.
+- **Employer / plan sponsor** — when you open a 401(k) you choose the employer from a preset list (JPMorgan Chase & Co., Amazon, Alphabet, Apple, Microsoft, Meta, Deloitte, Accenture, IBM, UnitedHealth Group, Salesforce, Bank of America, Cisco, Target, Starbucks, UPS, Walmart, Pfizer, Verizon, Coca-Cola) or type a custom name. The employer is stored on the account, shown in the admin ledger and on the customer dashboard (with the official J.P. Morgan retirement wordmark), and used in generated history: `Employee 401(k) contribution · <Employer>`, `Employer match · <Employer>` and the checking-side `401(k) deferral · <Employer> payroll`. Plans without an employer keep the generic payroll wording.
 - Respects each account's opening date and available credit / balance, and times stay mid-day UTC so the rendered calendar date does not slide between timezones.
 
 ---
@@ -159,7 +160,7 @@ Root is the only role with **no `ownerAdminId` filter**. Everything a limited ad
 
 `/api/admin/users/:id/accounts` (root has no capability gate)
 
-- **Create accounts** of any product type: checking, savings, CD, **401(k) retirement**, credit card, auto loan, mortgage.
+- **Create accounts** of any product type: checking, savings, CD, **401(k) retirement** (with an employer picker), credit card, auto loan, mortgage.
   - Set name, **unrestricted opening balance (any finite positive, zero, or negative/overdraft amount — no dollar ceiling for root)**, optional credit limit (also uncapped for root), optional opening date, plus optional **routing number** and **account number** (the mask is derived from the last 4 digits).
 - **Edit accounts** — product name, dashboard nickname, mask, **balance (any finite positive or negative/overdraft amount)**, credit limit, statement balance, APR, monthly payment, rewards points, opening date, replacement date.
 - **Direct account overdraft & target-balance authority — root-only** (`POST /api/admin/users/:id/accounts/:accountId/overdraft`) — set an account's balance directly to **any exact negative or positive amount** (`targetBalance`) or **debit/overdraft by any amount** (`amount`), with optional automatic posting of a reconciling adjustment entry on the statement (`recordTransaction`, enabled by default).

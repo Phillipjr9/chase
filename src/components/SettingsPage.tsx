@@ -18,7 +18,7 @@ import {
   CreditCard,
   Settings as SettingsIcon,
 } from 'lucide-react';
-import { ChaseCardImage, ChaseIcon, cardProductFor, iconForAccountType } from './ChaseAssets';
+import { ChaseCardImage, ChaseIcon, RetirementPlanLogo, cardProductFor, iconForAccountType } from './ChaseAssets';
 import { Spinner } from './Loading';
 import {
   User,
@@ -610,6 +610,8 @@ export const SettingsPage: React.FC<Props> = ({ user, onUpdateUser, onSignOut, i
                           <span className="w-[64px] shrink-0">
                             <ChaseCardImage product={cardProductFor(acct.name, acct.type)} className="rounded-[4px]" />
                           </span>
+                        ) : acct.type === '401k' ? (
+                          <RetirementPlanLogo size="lg" className="w-[64px] h-[40px]" />
                         ) : (
                           <span className="w-[64px] h-[40px] rounded-[5px] bg-[#EEF3F8] flex items-center justify-center shrink-0">
                             <ChaseIcon name={iconForAccountType(acct.type)} size={22} />
@@ -621,6 +623,7 @@ export const SettingsPage: React.FC<Props> = ({ user, onUpdateUser, onSignOut, i
                           </p>
                           <p className="text-[12px]" style={{ color: MUTED }}>
                             {acct.name} · {fmtMoney(acct.balance)}
+                            {acct.type === '401k' && acct.employer?.trim() ? ` · ${acct.employer.trim()}` : ''}
                             {acct.isPrimary && <span className="ml-2 font-semibold" style={{ color: BLUE }}>· Primary</span>}
                             {acct.hidden && <span className="ml-2 font-semibold text-[#B42318]">· Hidden</span>}
                           </p>

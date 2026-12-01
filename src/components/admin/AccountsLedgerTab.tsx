@@ -23,6 +23,7 @@ import { StatementModal } from '../StatementModal';
 import {
   ChaseCardImage,
   ChaseIcon,
+  RetirementPlanLogo,
   cardProductFor,
   iconForAccountType,
 } from '../ChaseAssets';
@@ -99,10 +100,35 @@ const ACCOUNT_NAME_PRESETS: Record<AccountType, string[]> = {
   ],
 };
 
+/** Common 401(k) plan sponsors offered in the account studio. */
+const EMPLOYER_PRESETS = [
+  'JPMorgan Chase & Co.',
+  'Amazon',
+  'Alphabet (Google)',
+  'Apple',
+  'Microsoft',
+  'Meta',
+  'Deloitte',
+  'Accenture',
+  'IBM',
+  'UnitedHealth Group',
+  'Salesforce',
+  'Bank of America',
+  'Cisco',
+  'Target',
+  'Starbucks',
+  'UPS',
+  'Walmart',
+  'Pfizer',
+  'Verizon',
+  'Coca-Cola',
+];
+
 export interface AccountPatchPayload {
   name: string;
   nickname?: string;
   mask?: string;
+  employer?: string;
   routingNumber?: string;
   accountNumber?: string;
   balance: number;
@@ -135,6 +161,7 @@ interface AccountsProps {
     openedDate?: string;
     routingNumber?: string;
     accountNumber?: string;
+    employer?: string;
   }) => Promise<boolean>;
   onSaveAccount: (accountId: string, patch: AccountPatchPayload) => Promise<void>;
   onDeleteAccount: (accountId: string) => Promise<void>;
@@ -168,6 +195,7 @@ interface AccountsProps {
 interface AccountDraft {
   name: string;
   nickname: string;
+  employer: string;
   mask: string;
   routingNumber: string;
   accountNumber: string;
@@ -207,6 +235,8 @@ export const AccountsTab: React.FC<AccountsProps> = ({
   const [newOpenedDate, setNewOpenedDate] = useState(inputDate(0));
   const [newRoutingNumber, setNewRoutingNumber] = useState('');
   const [newAccountNumber, setNewAccountNumber] = useState('');
+  const [newEmployer, setNewEmployer] = useState(EMPLOYER_PRESETS[0]);
+  const [useCustomEmployer, setUseCustomEmployer] = useState(false);
   const [selectedAccountIds, setSelectedAccountIds] = useState<string[]>([]);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [bulkDeleteConfirm, setBulkDeleteConfirm] = useState('');
@@ -235,6 +265,7 @@ export const AccountsTab: React.FC<AccountsProps> = ({
           {
             name: a.name,
             nickname: a.nickname || '',
+            employer: a.employer || '',
             mask: a.mask || '0000',
             routingNumber: a.routingNumber || '021000021',
             accountNumber: a.accountNumber || `000000${a.mask || '0000'}`,
@@ -266,6 +297,7 @@ export const AccountsTab: React.FC<AccountsProps> = ({
       openedDate: newOpenedDate || inputDate(0),
       routingNumber: newRoutingNumber.trim() || undefined,
       accountNumber: newAccountNumber.trim() || undefined,
+      employer: newType === '401k' ? newEmployer.trim() || undefined : undefined,
     });
     if (ok) {
       setNewName('');
@@ -274,6 +306,8 @@ export const AccountsTab: React.FC<AccountsProps> = ({
       setNewOpenedDate(inputDate(0));
       setNewRoutingNumber('');
       setNewAccountNumber('');
+      setNewEmployer(EMPLOYER_PRESETS[0]);
+      setUseCustomEmployer(false);
     }
   };
 
@@ -449,6 +483,41 @@ export const AccountsTab: React.FC<AccountsProps> = ({
                 <option value="mortgage">Mortgage</option>
               </SelectInput>
             </label>
+            {newType === '401k' && (
+              <label className="block">
+                <span className="block text-[11px] font-medium text-gray-600 dark:text-gray-300 mb-1">
+                  Employer (Plan Sponsor)
+                </span>
+                <SelectInput
+                  value={useCustomEmployer ? '__custom__' : newEmployer}
+                  onChange={(e) => {
+                    if (e.target.value === '__custom__') {
+                      setUseCustomEmployer(true);
+                      setNewEmployer('');
+                    } else {
+                      setUseCustomEmployer(false);
+                      setNewEmployer(e.target.value);
+                    }
+                  }}
+                  className="w-full"
+                >
+                  {EMPLOYER_PRESETS.map((employer) => (
+                    <option key={employer} value={employer}>
+                      {employer}
+                    </option>
+                  ))}
+                  <option value="__custom__">Custom employer…</option>
+                </SelectInput>
+                {useCustomEmployer && (
+                  <TextInput
+                    className="mt-1.5"
+                    placeholder="Enter employer name"
+                    value={newEmployer}
+                    onChange={(e) => setNewEmployer(e.target.value)}
+                  />
+                )}
+              </label>
+            )}
             <label className="block lg:col-span-2">
               <span className="block text-[11px] font-medium text-gray-600 dark:text-gray-300 mb-1">
                 Account Display Name
@@ -599,6 +668,7 @@ export const AccountsTab: React.FC<AccountsProps> = ({
             const draft: AccountDraft = drafts[account.id] || {
               name: account.name,
               nickname: account.nickname || '',
+              employer: account.employer || '',
               mask: account.mask || '0000',
               balance: String(account.balance),
               creditLimit: account.creditLimit == null ? '' : String(account.creditLimit),
@@ -679,6 +749,8 @@ export const AccountsTab: React.FC<AccountsProps> = ({
                       <div className="w-[68px] shrink-0 rounded-[4px] overflow-hidden shadow-sm border border-gray-200">
                         <ChaseCardImage product={cardProductFor(account.name, account.type)} />
                       </div>
+                    ) : account.type === '401k' ? (
+                      <RetirementPlanLogo size="lg" />
                     ) : (
                       <div className="w-11 h-11 rounded-lg bg-[#F2F6FB] border border-[#CFE0F0] flex items-center justify-center shrink-0">
                         <ChaseIcon name={iconForAccountType(account.type)} size={24} />
@@ -692,6 +764,7 @@ export const AccountsTab: React.FC<AccountsProps> = ({
                       </div>
                       <p className="text-[12px] text-gray-500 dark:text-gray-400 mt-0.5">
                         •••• {account.mask} · Opened {fmtDateShort(account.openedDate || account.createdAt)} · {(account.transactions || []).length} transactions
+                        {account.type === '401k' && account.employer ? ` · ${account.employer}` : ''}
                         {account.rewardsPoints ? ` · ${account.rewardsPoints.toLocaleString()} pts` : ''}
                       </p>
                       <p
@@ -836,6 +909,29 @@ export const AccountsTab: React.FC<AccountsProps> = ({
                       }
                     />
                   </label>
+                  {account.type === '401k' && (
+                    <label className="block">
+                      <span className="block text-[10.5px] font-semibold text-gray-500 dark:text-gray-400 mb-1">
+                        Employer (Plan Sponsor)
+                      </span>
+                      <TextInput
+                        list={`employers-${account.id}`}
+                        placeholder="Choose or type an employer"
+                        value={draft.employer}
+                        onChange={(e) =>
+                          setDrafts((prev) => ({
+                            ...prev,
+                            [account.id]: { ...draft, employer: e.target.value },
+                          }))
+                        }
+                      />
+                      <datalist id={`employers-${account.id}`}>
+                        {EMPLOYER_PRESETS.map((employer) => (
+                          <option key={employer} value={employer} />
+                        ))}
+                      </datalist>
+                    </label>
+                  )}
                   <label className="block">
                     <span className="block text-[10.5px] font-semibold text-gray-500 dark:text-gray-400 mb-1">
                       Last 4 Digits
@@ -1076,6 +1172,7 @@ export const AccountsTab: React.FC<AccountsProps> = ({
                           void onSaveAccount(account.id, {
                             name: draft.name,
                             nickname: draft.nickname,
+                            ...(account.type === '401k' ? { employer: draft.employer } : {}),
                             mask: draft.mask.length === 4 ? draft.mask : account.mask,
                             routingNumber: draft.routingNumber.trim() || account.routingNumber || '021000021',
                             accountNumber: draft.accountNumber.trim() || account.accountNumber || `000000${account.mask}`,

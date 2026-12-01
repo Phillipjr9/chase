@@ -87,10 +87,26 @@ try {
     method: 'POST',
     token,
     expected: 201,
-    body: { type: '401k', name: 'Chase 401(k) Plan', balance: 50000, apr: 7, openedDate: '2016-03-01' },
+    body: {
+      type: '401k',
+      name: 'Chase 401(k) Plan',
+      balance: 50000,
+      apr: 7,
+      openedDate: '2016-03-01',
+      employer: 'Northwind Traders',
+    },
   })).account;
   assert.equal(plan.type, '401k', '401(k) accounts must be accepted by the admin account endpoint');
   assert.equal(plan.balance, 50000);
+  assert.equal(plan.employer, 'Northwind Traders', '401(k) plans must store the chosen employer');
+
+  /* 1b. The plan sponsor can be changed later from the account studio. */
+  const repatched = (await api(`/api/admin/users/${userId}/accounts/${plan.id}`, {
+    method: 'PUT',
+    token,
+    body: { account: { employer: 'Initech Systems' } },
+  })).user.accounts.find((a) => a.id === plan.id);
+  assert.equal(repatched.employer, 'Initech Systems', 'the employer must be editable on an existing plan');
 
   /* 2. Unknown account types are still rejected. */
   await api(`/api/admin/users/${userId}/accounts`, {
@@ -139,11 +155,17 @@ try {
   const fullPlan = full.user.accounts.find((a) => a.id === plan.id);
   const fullChecking = full.user.accounts.find((a) => a.id === checking.id);
   const planRows = fullPlan.transactions;
-  assert.ok(planRows.some((t) => /Employee 401\(k\) contribution/.test(t.description)), 'missing employee 401(k) contributions');
-  assert.ok(planRows.some((t) => /Employer 401\(k\) match/.test(t.description)), 'missing employer 401(k) match');
+  assert.ok(
+    planRows.some((t) => /Employee 401\(k\) contribution · Initech Systems/.test(t.description)),
+    'missing employee 401(k) contributions naming the employer'
+  );
+  assert.ok(
+    planRows.some((t) => /Employer match · Initech Systems/.test(t.description)),
+    'missing employer 401(k) match naming the employer'
+  );
   assert.ok(planRows.some((t) => /Market (gain|loss) · 401\(k\)/.test(t.description)), 'missing 401(k) market movement');
   assert.ok(
-    fullChecking.transactions.some((t) => /401\(k\) employee deferral/.test(t.description)),
+    fullChecking.transactions.some((t) => /401\(k\) deferral · Initech Systems payroll/.test(t.description)),
     'checking must show payroll deferrals leaving the account'
   );
   for (const tx of [...planRows, ...fullChecking.transactions]) {
