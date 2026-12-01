@@ -9,6 +9,7 @@ import {
   Calendar,
   CircleDollarSign,
   Eye,
+  Sparkles,
   Users,
   WalletCards,
 } from 'lucide-react';
@@ -62,6 +63,8 @@ interface Props {
   onNavigate: (tab: AdminTab) => void;
   onSelectUser: (id: string, targetTab?: AdminTab) => void;
   onImpersonateById: (id: string, fullName: string) => void;
+  /** Opens the customer's Ledger History Generator (Customers → generator card). */
+  onOpenHistoryGenerator?: (id: string) => void;
 }
 
 export const OverviewTab: React.FC<Props> = ({
@@ -76,6 +79,7 @@ export const OverviewTab: React.FC<Props> = ({
   onNavigate,
   onSelectUser,
   onImpersonateById,
+  onOpenHistoryGenerator,
 }) => {
   const [reportFrom, setReportFrom] = useState(() => inputDate(180));
   const [reportThrough, setReportThrough] = useState(() => inputDate(0));
@@ -554,6 +558,17 @@ export const OverviewTab: React.FC<Props> = ({
                       <Btn variant="secondary" size="xs" onClick={() => onSelectUser(u.id, 'users')}>
                         Manage
                       </Btn>
+                      {!isReadOnly && onOpenHistoryGenerator && (
+                        <Btn
+                          variant="ghost"
+                          size="xs"
+                          onClick={() => onOpenHistoryGenerator(u.id)}
+                          title={`Open the Ledger History Generator for ${u.fullName}`}
+                        >
+                          <Sparkles className="w-3.5 h-3.5" />
+                          History
+                        </Btn>
+                      )}
                       {!isReadOnly && (
                         <Btn
                           variant="ghost"

@@ -18,6 +18,8 @@ export default defineConfig({
   },
   server: {
     host: "0.0.0.0",
+    // Allow the sandbox preview host (dev server only) alongside localhost.
+    allowedHosts: ["localhost", ".e2b.app"],
     proxy: {
       "/api": {
         target: "http://localhost:3000",

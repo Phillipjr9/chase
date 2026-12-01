@@ -115,7 +115,7 @@ All endpoints are JSON. Authenticated routes require
 | GET / PUT / DELETE | `/api/admin/users/:id` | ⛨ | Inspect, edit full simulator JSON record, suspend, or delete customer |
 | POST | `/api/admin/users/:id/promote` | ⛨ | Super Admin: promote a customer to a linked Limited Admin or Auditor (shared credentials) |
 | POST | `/api/admin/users/:id/impersonate` | ⛨ | Mint customer preview session while preserving admin session (capability-gated) |
-| POST | `/api/admin/users/:id/generate-transactions` | ⛨ | Generate daily/weekly/monthly/yearly realistic ledger activity (capability-gated) |
+| POST | `/api/admin/users/:id/generate-transactions` | ⛨ | Generate daily/weekly/monthly/yearly realistic ledger activity from any start date through today, randomised and uncapped (capability-gated) |
 | POST / PUT / DELETE | `/api/admin/users/:id/accounts[/:accountId]` | ⛨ | Create, edit balances/limits, lock/unlock, or delete simulated accounts |
 | GET | `/api/admin/transactions` | ⛨ | Cross-customer global ledger search, date-range filter & pagination (scoped for Limited Admins) |
 | POST / PUT / DELETE | `/api/admin/users/:id/transactions[/:txId]` | ⛨ | Post, edit, or reverse & delete ledger entries with automatic balance reconciliation |
@@ -147,7 +147,7 @@ Sign in at `/admin` with the configured `CHASE_ADMIN_USERNAME` / `CHASE_ADMIN_PA
 | Section | What it does |
 | --- | --- |
 | **Executive Overview** | KPI cards with sparklines; `7d` / `30d` / `12w` Cashflow Velocity SVG area chart; Credit Utilization radial gauge; Account Portfolio Mix donut chart; Top Spending Categories bar chart; Date-Range Ledger Activity Report + 6-month volume breakdown + CSV export; Customer Households table; Open Card Disputes queue; Audit Trail |
-| **Users & Simulator** | Searchable customer directory, bulk suspend/reactivate/confirmed-delete, `+ New Customer` modal, CSV export, customer inspector with **Preview as Customer** (with one-click `Return to Admin` banner), session revocation, password reset, **Activity History Generator** (`daily`/`weekly`/`monthly`/`yearly`), quick profile/credit score editor, and **Raw JSON Record Studio** |
+| **Users & Simulator** | Searchable customer directory, bulk suspend/reactivate/confirmed-delete, `+ New Customer` modal, CSV export, customer inspector with **Preview as Customer** (with one-click `Return to Admin` banner), session revocation, password reset, **Activity History Generator** (`daily`/`weekly`/`monthly`/`yearly`, any start date through present day, randomised, no 2,500-event cap), quick profile/credit score editor, and **Raw JSON Record Studio** |
 | **Accounts Portfolio** | Customer liquidity/credit/loan KPIs, open new Checking/Savings/CD/Credit Card/Auto Loan/Mortgage accounts, bulk lock/unlock/confirmed-delete, and inline balance/credit-limit/autopay/lock editors |
 | **Ledger Activity** | Balance-reconciled ledger entry poster, global or per-customer search/status/type/date-range explorer, CSV export, edit modal (adjusts balance by delta), and delete & reverse modal |
 | **Payments & Disputes** | Simulated internal transfers, bill-pay payees CRUD, recurring/one-time scheduled instructions (pause/resume/edit/cancel/delete), card dispute filing, status updates, and one-click **Issue Refund** (posts card credit & resolves dispute) |

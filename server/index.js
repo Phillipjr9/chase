@@ -3480,7 +3480,6 @@ async function handleApi(req, res, url) {
       if (action === 'generate-transactions' && method === 'POST') {
         const body = await readBody(req);
         const cadence = body.cadence;
-        const cadenceDays = { daily: 1, weekly: 7 };
         const allowedCadences = new Set(['daily', 'weekly', 'monthly', 'yearly']);
         const perPeriod = Number(body.perPeriod);
         if (!allowedCadences.has(cadence) || !Number.isInteger(perPeriod) || perPeriod < 1 || perPeriod > 5) {
@@ -3492,28 +3491,56 @@ async function handleApi(req, res, url) {
           return !Number.isNaN(+date) && date.toISOString().slice(0, 10) === value;
         };
         if (!isoDate(body.startDate) || !isoDate(body.endDate)) return sendJson(res, 400, { error: 'Choose valid start and end dates.' });
-        const start = new Date(`${body.startDate}T12:00:00.000Z`);
+        const todayIso = new Date().toISOString().slice(0, 10);
+        const start = new Date(`${body.startDate}T00:00:00.000Z`);
         const end = new Date(`${body.endDate}T23:59:59.999Z`);
-        if (body.startDate > body.endDate || body.endDate > new Date().toISOString().slice(0, 10)) {
+        if (body.startDate > body.endDate || body.endDate > todayIso) {
           return sendJson(res, 400, { error: 'The date range must be valid and end today or earlier.' });
         }
+        // Opt-out flag: clients that send randomize:false keep the steady, evenly
+        // spaced pattern; everything else gets jittered timing and amounts.
+        const randomize = body.randomize !== false;
+        // Safety net only — this is ~100x the old 2,500 cap and stops a single
+        // request from exhausting memory instead of truncating legitimate runs.
+        const MAX_GENERATED_EVENTS = 250000;
 
+        /* Calendar-accurate period grid.
+         * Daily/weekly step by fixed days; monthly/yearly keep the original
+         * day-of-month anchored to the first period, so a 31st start lands on the
+         * 31st (or the last day of a short month) every time instead of drifting
+         * backwards permanently after the first February. */
         const periods = [];
-        let cursor = new Date(start);
-        while (cursor <= end) {
-          periods.push(new Date(cursor));
-          if (periods.length * perPeriod > 2500) return sendJson(res, 400, { error: 'That range creates more than 2,500 activity events. Shorten the range or choose a slower cadence.' });
-          if (cadence === 'daily') cursor.setUTCDate(cursor.getUTCDate() + cadenceDays.daily);
-          else if (cadence === 'weekly') cursor.setUTCDate(cursor.getUTCDate() + cadenceDays.weekly);
-          else if (cadence === 'monthly') {
-            const day = cursor.getUTCDate();
-            cursor = new Date(Date.UTC(cursor.getUTCFullYear(), cursor.getUTCMonth() + 1, 1, 12));
-            cursor.setUTCDate(Math.min(day, new Date(Date.UTC(cursor.getUTCFullYear(), cursor.getUTCMonth() + 1, 0)).getUTCDate()));
-          } else {
-            const month = cursor.getUTCMonth();
-            const day = cursor.getUTCDate();
-            cursor = new Date(Date.UTC(cursor.getUTCFullYear() + 1, month, 1, 12));
-            cursor.setUTCDate(Math.min(day, new Date(Date.UTC(cursor.getUTCFullYear(), month + 1, 0)).getUTCDate()));
+        const anchoredDate = (anchorDay, year, month) => {
+          const daysInMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+          return new Date(Date.UTC(year, month, Math.min(anchorDay, daysInMonth), 0));
+        };
+        if (cadence === 'daily' || cadence === 'weekly') {
+          const stepDays = cadence === 'daily' ? 1 : 7;
+          let cursor = new Date(start);
+          while (cursor <= end) {
+            const next = new Date(cursor);
+            next.setUTCDate(next.getUTCDate() + stepDays);
+            periods.push({ from: new Date(cursor), to: new Date(Math.min(next.getTime() - 1, end.getTime())) });
+            if (periods.length * perPeriod > MAX_GENERATED_EVENTS) {
+              return sendJson(res, 400, { error: `That range creates ${(periods.length * perPeriod).toLocaleString('en-US')}+ activity events. Choose a slower cadence or a shorter range.` });
+            }
+            cursor = next;
+          }
+        } else {
+          const anchorDay = start.getUTCDate();
+          let year = start.getUTCFullYear();
+          let month = start.getUTCMonth();
+          while (true) {
+            const from = anchoredDate(anchorDay, year, month);
+            if (from > end) break;
+            const nextMonthIndex = cadence === 'yearly' ? month : month + 1;
+            const next = anchoredDate(anchorDay, year + (cadence === 'yearly' ? 1 : 0) + Math.floor(nextMonthIndex / 12), nextMonthIndex % 12);
+            periods.push({ from, to: new Date(Math.min(next.getTime() - 1, end.getTime())) });
+            if (periods.length * perPeriod > MAX_GENERATED_EVENTS) {
+              return sendJson(res, 400, { error: `That range creates ${(periods.length * perPeriod).toLocaleString('en-US')}+ activity events. Choose a slower cadence or a shorter range.` });
+            }
+            year = next.getUTCFullYear();
+            month = next.getUTCMonth();
           }
         }
 
@@ -3532,12 +3559,21 @@ async function handleApi(req, res, url) {
         const purchases = [
           { merchant: 'Whole Foods Market', category: 'Groceries', min: 18, max: 185 },
           { merchant: 'Local Market', category: 'Groceries', min: 12, max: 92 },
+          { merchant: 'Corner Grocer', category: 'Groceries', min: 6, max: 64 },
           { merchant: 'Neighborhood Cafe', category: 'Dining', min: 8, max: 68 },
+          { merchant: 'Riverside Diner', category: 'Dining', min: 14, max: 96 },
           { merchant: 'City Transit', category: 'Transportation', min: 2.9, max: 45 },
+          { merchant: 'Fuel Stop', category: 'Transportation', min: 22, max: 88 },
+          { merchant: 'Ride Share', category: 'Transportation', min: 5, max: 42 },
           { merchant: 'Online Retail', category: 'Shopping', min: 16, max: 210 },
+          { merchant: 'Home Goods', category: 'Shopping', min: 24, max: 320 },
           { merchant: 'Electric Utility', category: 'Bills', min: 45, max: 240 },
+          { merchant: 'Mobile Carrier', category: 'Bills', min: 35, max: 120 },
+          { merchant: 'Insurance Premium', category: 'Bills', min: 60, max: 260 },
           { merchant: 'Streaming Service', category: 'Subscriptions', min: 8, max: 24 },
+          { merchant: 'Cloud Storage', category: 'Subscriptions', min: 3, max: 18 },
           { merchant: 'Pharmacy', category: 'Health', min: 9, max: 95 },
+          { merchant: 'Fitness Studio', category: 'Health', min: 20, max: 90 },
         ];
         const roundAmount = (n) => round2(n);
         const amountBetween = (min, max) => {
@@ -3548,6 +3584,31 @@ async function handleApi(req, res, url) {
           // rather than producing only whole-dollar values by chance.
           if (cents % 100 === 0) cents += cents < maxCents ? 1 : -1;
           return roundAmount(cents / 100);
+        };
+        const pick = (list) => list[Math.floor(Math.random() * list.length)];
+        // Occasionally stretch a purchase so long histories do not look uniform.
+        const spendMultiplier = () => (randomize && Math.random() < 0.12 ? 1 + Math.random() * 1.8 : 1);
+        // Nudge the event mix so repeated runs of the same range differ.
+        const threshold = (base) => (randomize ? Math.min(0.99, Math.max(0.01, base + (Math.random() - 0.5) * 0.1)) : base);
+        const nowMs = Date.now();
+        const lastPermittedMs = () => Math.min(end.getTime(), nowMs);
+        // Pick a timestamp inside the period, never before the range start, never
+        // after the requested end, and never in the future. Times stay mid-day UTC
+        // so the calendar date does not slide when rendered in local timezones.
+        const slotDate = (period, slot) => {
+          if (!randomize) {
+            const deterministic = new Date(period.from);
+            deterministic.setUTCHours(Math.min(21, 9 + slot * 3), 0, 0, 0);
+            return new Date(Math.min(deterministic.getTime(), period.to.getTime(), lastPermittedMs()));
+          }
+          const lower = period.from.getTime();
+          const upper = Math.min(period.to.getTime(), lastPermittedMs());
+          const pickedDay = new Date(lower + Math.floor(Math.random() * (Math.max(0, upper - lower) + 1)));
+          const dayStart = Date.UTC(pickedDay.getUTCFullYear(), pickedDay.getUTCMonth(), pickedDay.getUTCDate());
+          const minutes = 9 * 60 + Math.floor(Math.random() * (8 * 60));
+          let timestamp = dayStart + minutes * 60 * 1000 + Math.floor(Math.random() * 60) * 1000;
+          timestamp = Math.min(timestamp, upper, dayStart + 24 * 60 * 60 * 1000 - 1000);
+          return new Date(Math.max(lower, timestamp));
         };
         let eventIndex = 0;
         let eventsGenerated = 0;
@@ -3561,7 +3622,8 @@ async function handleApi(req, res, url) {
           if (transactionCount === eventRowStartCount) eventsGenerated += 1;
           if (!Array.isArray(account.transactions)) account.transactions = [];
           const occurredAt = new Date(date);
-          occurredAt.setUTCHours(8 + Math.floor(Math.random() * 12), Math.floor(Math.random() * 60), 0, 0);
+          // Never date a simulated entry in the future, even when the period runs to today.
+          if (occurredAt.getTime() > lastPermittedMs()) occurredAt.setTime(lastPermittedMs());
           const openIso = effectiveAccountOpenIso(account);
           const opened = openIso ? new Date(openIso) : null;
           if (opened && !Number.isNaN(+opened) && occurredAt < opened) occurredAt.setTime(opened.getTime());
@@ -3580,23 +3642,28 @@ async function handleApi(req, res, url) {
         for (const period of periods) {
           for (let slot = 0; slot < perPeriod; slot += 1) {
             eventRowStartCount = transactionCount;
-            const date = new Date(period);
-            date.setUTCHours(Math.min(21, 9 + slot * 3), 0, 0, 0);
+            const date = slotDate(period, slot);
             eventIndex += 1;
             const roll = Math.random();
             const eligibleCheckings = checkingAccounts.filter((a) => isOpenOnDate(a, date));
-            const eligibleChecking = eligibleCheckings.length ? eligibleCheckings[eventIndex % eligibleCheckings.length] : null;
+            const eligibleChecking = eligibleCheckings.length
+              ? (randomize ? pick(eligibleCheckings) : eligibleCheckings[eventIndex % eligibleCheckings.length])
+              : null;
             const eligibleSavingsList = savingsAccounts.filter((a) => isOpenOnDate(a, date));
-            const eligibleSavings = eligibleSavingsList.length ? eligibleSavingsList[eventIndex % eligibleSavingsList.length] : null;
+            const eligibleSavings = eligibleSavingsList.length
+              ? (randomize ? pick(eligibleSavingsList) : eligibleSavingsList[eventIndex % eligibleSavingsList.length])
+              : null;
             const eligibleCards = creditCards.filter((card) => isOpenOnDate(card, date) && Number(card.balance) < Number(card.creditLimit || 100000));
-            const eligibleYieldAccount = selectedAccounts.find((account) => ['savings', 'cd'].includes(account.type) && isOpenOnDate(account, date));
-            const eligibleLoan = selectedAccounts.find((account) => ['mortgage', 'auto-loan'].includes(account.type) && isOpenOnDate(account, date) && Number(account.balance || 0) > 0);
+            const eligibleYieldAccounts = selectedAccounts.filter((account) => ['savings', 'cd'].includes(account.type) && isOpenOnDate(account, date));
+            const eligibleYieldAccount = eligibleYieldAccounts.length ? (randomize ? pick(eligibleYieldAccounts) : eligibleYieldAccounts[0]) : null;
+            const eligibleLoans = selectedAccounts.filter((account) => ['mortgage', 'auto-loan'].includes(account.type) && isOpenOnDate(account, date) && Number(account.balance || 0) > 0);
+            const eligibleLoan = eligibleLoans.length ? (randomize ? pick(eligibleLoans) : eligibleLoans[0]) : null;
 
-            if (roll < 0.36 && eligibleCards.length) {
-              const card = eligibleCards[Math.floor(Math.random() * eligibleCards.length)];
-              const purchase = purchases[Math.floor(Math.random() * purchases.length)];
+            if (roll < threshold(0.36) && eligibleCards.length) {
+              const card = pick(eligibleCards);
+              const purchase = pick(purchases);
               const available = Math.max(0, Number(card.creditLimit || 100000) - Number(card.balance || 0));
-              const amount = Math.min(amountBetween(purchase.min, purchase.max), available);
+              const amount = Math.min(amountBetween(purchase.min, purchase.max) * spendMultiplier(), available);
               if (amount >= 1) {
                 card.balance = roundAmount(Number(card.balance || 0) + amount);
                 card.rewardsPoints = Number(card.rewardsPoints || 0) + Math.floor(amount);
@@ -3605,9 +3672,9 @@ async function handleApi(req, res, url) {
               }
             }
 
-            if (roll < 0.68 && eligibleChecking) {
-              const purchase = purchases[Math.floor(Math.random() * purchases.length)];
-              const amount = Math.min(amountBetween(purchase.min, purchase.max), Math.max(0, Number(eligibleChecking.balance || 0) - 5));
+            if (roll < threshold(0.68) && eligibleChecking) {
+              const purchase = pick(purchases);
+              const amount = Math.min(amountBetween(purchase.min, purchase.max) * spendMultiplier(), Math.max(0, Number(eligibleChecking.balance || 0) - 5));
               if (amount >= 1) {
                 eligibleChecking.balance = roundAmount(Number(eligibleChecking.balance || 0) - amount);
                 addTransaction(eligibleChecking, purchase.merchant, -amount, purchase.category, date);
@@ -3632,7 +3699,8 @@ async function handleApi(req, res, url) {
             }
 
             if (eligibleChecking && eligibleCards.length) {
-              const card = creditCards.filter((item) => isOpenOnDate(item, date) && Number(item.balance || 0) > 0)[0];
+              const payableCards = creditCards.filter((item) => isOpenOnDate(item, date) && Number(item.balance || 0) > 0);
+              const card = payableCards.length ? pick(payableCards) : null;
               if (card) {
                 const amount = Math.min(amountBetween(35, 250), Number(card.balance), Number(eligibleChecking.balance || 0));
                 if (amount >= 1) {
@@ -3645,14 +3713,14 @@ async function handleApi(req, res, url) {
               }
             }
 
-            if (eligibleChecking && eligibleLoan && cadence === 'monthly' && date.getUTCDate() <= 5) {
+            if (eligibleChecking && eligibleLoan && cadence === 'monthly') {
               const due = Number(eligibleLoan.monthlyPayment || 250);
               const amount = Math.min(due, Number(eligibleLoan.balance || 0), Number(eligibleChecking.balance || 0));
               if (amount >= 1) {
                 eligibleChecking.balance = roundAmount(Number(eligibleChecking.balance || 0) - amount);
                 eligibleLoan.balance = roundAmount(Number(eligibleLoan.balance || 0) - amount);
                 addTransaction(eligibleChecking, `Payment to ${eligibleLoan.name} · simulated`, -amount, 'Loan payment', date);
-                addTransaction(eligibleLoan, 'Monthly loan payment received · simulated', -amount, 'Loan payment', date);
+                addTransaction(eligibleLoan, 'Loan payment received · simulated', -amount, 'Loan payment', date);
                 continue;
               }
             }
@@ -3665,10 +3733,10 @@ async function handleApi(req, res, url) {
             }
 
             if (eligibleCards.length) {
-              const card = eligibleCards[0];
-              const purchase = purchases[Math.floor(Math.random() * purchases.length)];
+              const card = pick(eligibleCards);
+              const purchase = pick(purchases);
               const available = Math.max(0, Number(card.creditLimit || 100000) - Number(card.balance || 0));
-              const amount = Math.min(amountBetween(purchase.min, purchase.max), available);
+              const amount = Math.min(amountBetween(purchase.min, purchase.max) * spendMultiplier(), available);
               if (amount >= 1) {
                 card.balance = roundAmount(Number(card.balance || 0) + amount);
                 card.rewardsPoints = Number(card.rewardsPoints || 0) + Math.floor(amount);
@@ -3682,7 +3750,7 @@ async function handleApi(req, res, url) {
               const factor = cadence === 'daily' ? annualRate / 365 : cadence === 'weekly' ? annualRate / 52 : cadence === 'monthly' ? annualRate / 12 : annualRate;
               const amount = Math.max(0.01, roundAmount(Number(eligibleYieldAccount.balance || 0) * factor));
               eligibleYieldAccount.balance = roundAmount(Number(eligibleYieldAccount.balance || 0) + amount);
-              addTransaction(eligibleYieldAccount, 'Monthly interest credit · simulated', amount, 'Interest', date);
+              addTransaction(eligibleYieldAccount, `${cadence === 'monthly' ? 'Monthly' : cadence === 'yearly' ? 'Annual' : 'Interest'} interest credit · simulated`, amount, 'Interest', date);
               continue;
             }
 
