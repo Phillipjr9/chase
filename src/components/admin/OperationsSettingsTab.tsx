@@ -16,6 +16,7 @@ import {
   KeyRound,
   Link2,
   LockKeyhole,
+  Phone,
   LogOut,
   Pause,
   Pencil,
@@ -1495,6 +1496,7 @@ interface SettingsProps {
   users: AdminUserRow[];
   currentAdminUsername: string;
   isReadOnly: boolean;
+  isSuperAdmin?: boolean;
   busy: boolean;
   system: OverviewAnalytics['system'] | undefined;
   onCreateAdmin: (payload: {
@@ -1554,6 +1556,7 @@ export const SettingsTab: React.FC<SettingsProps> = ({
   users,
   currentAdminUsername,
   isReadOnly,
+  isSuperAdmin = false,
   busy,
   system,
   onCreateAdmin,
@@ -1688,6 +1691,55 @@ export const SettingsTab: React.FC<SettingsProps> = ({
                 <Btn variant="primary" disabled={busy} onClick={() => void onSaveSettings()}>
                   <CheckCircle2 className="w-4 h-4" />
                   Save Access Settings
+                </Btn>
+              </div>
+            )}
+          </div>
+        </Card>
+
+        <Card className="xl:col-span-6 p-5">
+          <CardHeader
+            title="Support phone number"
+            subtitle="Shown to customers in the header, footer, statements and secure messages"
+            action={<Phone className="w-4 h-4 text-[#0060F0]" />}
+          />
+          <div className="mt-4 space-y-3">
+            <label className="block">
+              <span className="block text-[11px] font-medium text-gray-600 dark:text-gray-300 mb-1">
+                24/7 support phone
+              </span>
+              <TextInput
+                type="tel"
+                maxLength={40}
+                value={settings.supportPhone ?? ''}
+                disabled={!isSuperAdmin || isReadOnly}
+                placeholder="e.g. 1-800-935-9935"
+                onChange={(e) => onChangeSettings({ ...settings, supportPhone: e.target.value })}
+              />
+            </label>
+            <label className="block">
+              <span className="block text-[11px] font-medium text-gray-600 dark:text-gray-300 mb-1">
+                TDD / accessibility line (optional)
+              </span>
+              <TextInput
+                type="tel"
+                maxLength={40}
+                value={settings.supportTdd ?? ''}
+                disabled={!isSuperAdmin || isReadOnly}
+                placeholder="e.g. 1-800-242-7383"
+                onChange={(e) => onChangeSettings({ ...settings, supportTdd: e.target.value })}
+              />
+            </label>
+            <p className="text-[12px] text-gray-500 dark:text-gray-400">
+              {isSuperAdmin
+                ? 'You can change the support number for the whole system. Leave it blank to hide the number.'
+                : 'Only the super administrator can change the support phone number.'}
+            </p>
+            {isSuperAdmin && !isReadOnly && (
+              <div className="pt-1 flex justify-end">
+                <Btn variant="primary" disabled={busy} onClick={() => void onSaveSettings()}>
+                  <CheckCircle2 className="w-4 h-4" />
+                  Save Support Number
                 </Btn>
               </div>
             )}

@@ -20,6 +20,7 @@ export const ACCOUNT_TYPE_COLORS: Record<string, string> = {
   savings: '#12B76A',
   'credit-card': '#7A5AF8',
   cd: '#0BA5EC',
+  '401k': '#0E9384',
   mortgage: '#F79009',
   'auto-loan': '#EC4899',
 };

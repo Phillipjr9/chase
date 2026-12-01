@@ -27,6 +27,7 @@ import {
   Printer,
 } from 'lucide-react';
 import { ChaseLogo } from './ChaseLogo';
+import { RetirementPlanActions } from './RetirementPlanActions';
 import { Footer } from './Footer';
 import { AutoLoanModal, MortgageCalculatorModal, ScheduleMeetingModal } from './Modals';
 import { StatementModal } from './StatementModal';
@@ -36,6 +37,7 @@ import {
   BrandLogo,
   ZelleLogo,
   JpmwmLogo,
+  RetirementPlanLogo,
   cardProductFor,
   iconForAccountType,
 } from './ChaseAssets';
@@ -191,13 +193,19 @@ const balanceLabel = (a: Account) =>
     ? 'Current balance'
     : a.type === 'auto-loan' || a.type === 'mortgage'
       ? 'Remaining loan balance'
-      : 'Available balance';
+      : a.type === '401k'
+        ? 'Retirement balance'
+        : 'Available balance';
 
 export const isLoan = (a: Account) => a.type === 'auto-loan' || a.type === 'mortgage';
 
 const accountIcon = (t: Account['type']) => (
   <ChaseIcon name={iconForAccountType(t)} size={22} />
 );
+
+/* Only ever display identifiers that were actually entered for the account. */
+const realRoutingNumber = (a: Account) => (a.routingNumber || '').trim();
+const realAccountNumber = (a: Account) => (a.accountNumber || '').trim();
 
 /* Real Chase card artwork (Chase Debit, Sapphire, Freedom, Ink) */
 const CardArt: React.FC<{ account: Account; className: string }> = ({ account, className }) => (
@@ -352,6 +360,7 @@ export const BankingDashboard: React.FC<Props> = ({
 
   const visibleAccounts = user.accounts.filter((a) => !a.hidden);
   const deposits = visibleAccounts.filter((a) => ['checking', 'savings', 'cd'].includes(a.type));
+  const retirement = visibleAccounts.filter((a) => a.type === '401k');
   const cards = visibleAccounts.filter((a) => a.type === 'credit-card');
   const loans = visibleAccounts.filter((a) => a.type === 'auto-loan' || a.type === 'mortgage');
   const selected = user.accounts.find((a) => a.id === selectedId) || null;
@@ -368,13 +377,15 @@ export const BankingDashboard: React.FC<Props> = ({
     inv.cash + inv.holdings.reduce((sum, h) => sum + h.shares * h.price, 0);
 
   const totalBank = deposits.reduce((s, a) => s + a.balance, 0);
+  const totalRetirement = retirement.reduce((s, a) => s + a.balance, 0);
   const totalCards = cards.reduce((s, a) => s + a.balance, 0);
   const totalLoans = loans.reduce((s, a) => s + a.balance, 0);
   const points = cards.reduce((s, a) => s + (a.rewardsPoints || 0), 0);
-  const netWorth = totalBank + totalInvestments - totalCards - totalLoans;
+  const netWorth = totalBank + totalRetirement + totalInvestments - totalCards - totalLoans;
 
   const groups = [
     { key: 'bank', label: 'Bank accounts', accounts: deposits },
+    { key: 'retirement', label: 'Retirement accounts', accounts: retirement },
     { key: 'cards', label: 'Credit cards', accounts: cards },
     { key: 'loans', label: 'Loans & lines of credit', accounts: loans },
   ].filter((g) => g.accounts.length > 0);
@@ -1067,10 +1078,11 @@ export const BankingDashboard: React.FC<Props> = ({
 
             {/* Net worth & balances summary */}
             <section className="mt-5 border rounded-[6px] bg-white" style={{ borderColor: LINE }}>
-              <div className="grid grid-cols-2 lg:grid-cols-4 divide-x divide-[#E4E6E8]">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 divide-x divide-[#E4E6E8]">
                 {[
-                  { label: t('Net worth', 'Patrimonio neto'), value: netWorth, hint: t('Bank + J.P. Morgan − debt', 'Banco + J.P. Morgan − deuda') },
+                  { label: t('Net worth', 'Patrimonio neto'), value: netWorth, hint: t('Bank + 401(k) + J.P. Morgan − debt', 'Banco + 401(k) + J.P. Morgan − deuda') },
                   { label: t('Bank accounts', 'Cuentas bancarias'), value: totalBank, hint: `${deposits.length} ${t(deposits.length === 1 ? 'account' : 'accounts', deposits.length === 1 ? 'cuenta' : 'cuentas')}` },
+                  { label: t('401(k) retirement', 'Jubilación 401(k)'), value: totalRetirement, hint: `${retirement.length} ${t(retirement.length === 1 ? 'plan' : 'plans', retirement.length === 1 ? 'plan' : 'planes')}` },
                   { label: t('Investments', 'Inversiones'), value: totalInvestments, hint: t('J.P. Morgan Self-Directed', 'J.P. Morgan autodirigido') },
                   { label: t('Credit cards', 'Tarjetas de crédito'), value: totalCards, hint: `${cards.length} ${t(cards.length === 1 ? 'card' : 'cards', cards.length === 1 ? 'tarjeta' : 'tarjetas')} · ${t('balance owed', 'saldo adeudado')}` },
                 ].map((item, i) => (
@@ -1115,7 +1127,7 @@ export const BankingDashboard: React.FC<Props> = ({
                 {groups.map((g) => (
                   <section key={g.key} className="mb-5">
                     <div className="flex items-baseline justify-between mb-2">
-                      <h2 className="text-[15px] font-semibold" style={{ color: INK }}>{spanishMode ? ({ bank: 'Cuentas bancarias', cards: 'Tarjetas de crédito', loans: 'Préstamos y líneas de crédito' } as Record<string,string>)[g.key] : g.label}</h2>
+                      <h2 className="text-[15px] font-semibold" style={{ color: INK }}>{spanishMode ? ({ bank: 'Cuentas bancarias', retirement: 'Cuentas de jubilación', cards: 'Tarjetas de crédito', loans: 'Préstamos y líneas de crédito' } as Record<string,string>)[g.key] : g.label}</h2>
                       <span className="text-[12px]" style={{ color: MUTED }}>
                         {g.accounts.length} account{g.accounts.length === 1 ? '' : 's'}
                       </span>
@@ -1129,6 +1141,12 @@ export const BankingDashboard: React.FC<Props> = ({
                             <div className="flex items-center gap-3 sm:gap-4 px-4 py-3.5 hover:bg-[#FAFBFC]">
                               {account.type === 'credit-card' || account.type === 'checking' ? (
                                 <CardArt account={account} className="w-[70px] h-[44px]" />
+                              ) : account.type === '401k' ? (
+                                <RetirementPlanLogo
+                                  size="lg"
+                                  className="w-[70px] h-[44px]"
+                                  employer={account.employer}
+                                />
                               ) : (
                                 <span className="w-[70px] h-[44px] rounded-[5px] bg-[#EEF3F8] flex items-center justify-center shrink-0">
                                   {accountIcon(account.type)}
@@ -1153,6 +1171,7 @@ export const BankingDashboard: React.FC<Props> = ({
                                 </span>
                                 <span className="block text-[12px]" style={{ color: MUTED }}>
                                   Account ending in {account.mask}
+                                  {account.type === '401k' && account.employer?.trim() ? ` · ${account.employer.trim()}` : ''}
                                   {account.type === 'credit-card' && account.creditLimit
                                     ? ` · Available credit ${fmtMoney(Math.max(0, account.creditLimit - account.balance))}`
                                     : (account.type === 'auto-loan' || account.type === 'mortgage') && account.monthlyPayment
@@ -1472,7 +1491,9 @@ export const BankingDashboard: React.FC<Props> = ({
                           ? 'Current balance'
                           : selected.type === 'auto-loan'
                             ? 'Loan balance'
-                            : 'Available balance'}
+                            : selected.type === '401k'
+                              ? 'Retirement balance'
+                              : 'Available balance'}
                       </Dotted>
                     </span>
                     <span className="text-[#C9CDD1]">|</span>
@@ -1510,18 +1531,66 @@ export const BankingDashboard: React.FC<Props> = ({
 
                   {showDetails && (
                     <dl className="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-4 border-t pt-4 max-w-[620px]" style={{ borderColor: LINE }}>
-                      {(isLoan(selected)
+                      {(selected.type === '401k'
+                        ? [
+                            { k: 'Retirement balance', v: fmtMoney(selected.balance) },
+                            ...(selected.employer?.trim()
+                              ? [{ k: 'Plan sponsor', v: selected.employer.trim() }]
+                              : []),
+                            ...(selected.apr == null
+                              ? []
+                              : [{ k: 'Rate of return', v: `${selected.apr}%` }]),
+                            ...(selected.deferralPct == null
+                              ? []
+                              : [{ k: 'Employee deferral', v: `${selected.deferralPct}%` }]),
+                            ...(selected.matchPct == null
+                              ? []
+                              : [{ k: 'Employer match', v: `${selected.matchPct}% of deferral` }]),
+                            ...(selected.vestingPct == null
+                              ? []
+                              : [{ k: 'Vested', v: `${selected.vestingPct}%` }]),
+                            ...(selected.beneficiaryName?.trim()
+                              ? [
+                                  {
+                                    k: 'Beneficiary',
+                                    v: selected.beneficiaryRelationship?.trim()
+                                      ? `${selected.beneficiaryName.trim()} (${selected.beneficiaryRelationship.trim()})`
+                                      : selected.beneficiaryName.trim(),
+                                  },
+                                ]
+                              : []),
+                            ...(selected.apr == null
+                              ? []
+                              : [
+                                  {
+                                    k: 'Projected in 10 years',
+                                    v: fmtMoney(
+                                      selected.balance * Math.pow(1 + selected.apr / 100, 10)
+                                    ),
+                                  },
+                                  {
+                                    k: 'Projected in 20 years',
+                                    v: fmtMoney(
+                                      selected.balance * Math.pow(1 + selected.apr / 100, 20)
+                                    ),
+                                  },
+                                ]),
+                          ]
+                        : isLoan(selected)
                         ? [
                             { k: 'Remaining balance', v: fmtMoney(selected.balance) },
                             { k: 'Monthly payment', v: fmtMoney(selected.monthlyPayment || 0) },
-                            { k: 'Next payment due', v: fmtDueDate(nextDueDate(user.home?.dueDay ?? 1)) },
+                            { k: 'Next payment due', v: user.home?.dueDay ? fmtDueDate(nextDueDate(user.home.dueDay)) : 'Not set' },
                             { k: 'Interest rate', v: `${selected.apr ?? 0}%` },
                           ]
                         : [
                             { k: 'Statement balance', v: fmtMoney(selected.balance) },
                             { k: 'Minimum payment due', v: fmtMoney(Math.max(0, Math.min(selected.balance, Math.max(35, selected.balance * 0.02)))) },
-                            { k: 'Payment due date', v: fmtDueDate(nextDueDate(user.home?.dueDay ?? 1)) },
-                            { k: selected.type === 'credit-card' ? 'Purchase APR' : 'APY', v: `${selected.apr ?? 0.01}%` },
+                            { k: 'Payment due date', v: user.home?.dueDay ? fmtDueDate(nextDueDate(user.home.dueDay)) : 'Not set' },
+                            {
+                              k: selected.type === 'credit-card' ? 'Purchase APR' : 'APY',
+                              v: selected.apr == null ? 'Not set' : `${selected.apr}%`,
+                            },
                           ]
                       ).map((r) => (
                         <div key={r.k}>
@@ -1531,11 +1600,22 @@ export const BankingDashboard: React.FC<Props> = ({
                       ))}
                     </dl>
                   )}
+
+                  {selected.type === '401k' && (
+                    <RetirementPlanActions user={user} account={selected} onUpdateUser={onUpdateUser} />
+                  )}
                 </div>
 
                 <div className="flex flex-col items-end gap-4">
                   {(selected.type === 'credit-card' || selected.type === 'checking') && (
                     <CardArt account={selected} className="w-[116px] h-[74px]" />
+                  )}
+                  {selected.type === '401k' && (
+                    <RetirementPlanLogo
+                      size="lg"
+                      className="w-[116px] h-[74px]"
+                      employer={selected.employer}
+                    />
                   )}
                   <div className="flex items-center gap-6 sm:gap-8 text-right">
                     {selected.type === 'credit-card' ? (
@@ -1580,7 +1660,7 @@ export const BankingDashboard: React.FC<Props> = ({
                           <p className="text-[11.5px]" style={{ color: '#8A929A' }}>Interest rate</p>
                         </div>
                         <div>
-                          <p className="text-[14px]" style={{ color: '#353535' }}>{fmtDueDate(nextDueDate(user.home?.dueDay ?? 1))}</p>
+                          <p className="text-[14px]" style={{ color: '#353535' }}>{user.home?.dueDay ? fmtDueDate(nextDueDate(user.home.dueDay)) : 'Not set'}</p>
                           <p className="text-[11.5px]" style={{ color: '#8A929A' }}>Next due</p>
                         </div>
                       </>
@@ -1743,31 +1823,51 @@ export const BankingDashboard: React.FC<Props> = ({
                           <div className="flex justify-between items-center gap-2 border-b border-[#EFF0F1] pb-2">
                             <dt style={{ color: MUTED }}>Routing number</dt>
                             <dd className="flex items-center gap-1.5 font-mono" style={{ color: INK }}>
-                              <span>{showAcctNums ? (selected.routingNumber || '021000021') : `•••••${(selected.routingNumber || '021000021').slice(-4)}`}</span>
-                              <button
-                                type="button"
-                                onClick={() => copyDetail('routing', selected.routingNumber || '021000021')}
-                                className="p-0.5 rounded hover:bg-[#F2F6FB] cursor-pointer"
-                                style={{ color: BTN_BLUE }}
-                                title="Copy routing number"
-                              >
-                                {copiedDetail === 'routing' ? <Check className="w-3.5 h-3.5 text-[#0F7B45]" /> : <Copy className="w-3.5 h-3.5" />}
-                              </button>
+                              {realRoutingNumber(selected) ? (
+                                <>
+                                  <span>
+                                    {showAcctNums
+                                      ? realRoutingNumber(selected)
+                                      : `•••••${realRoutingNumber(selected).slice(-4)}`}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => copyDetail('routing', realRoutingNumber(selected))}
+                                    className="p-0.5 rounded hover:bg-[#F2F6FB] cursor-pointer"
+                                    style={{ color: BTN_BLUE }}
+                                    title="Copy routing number"
+                                  >
+                                    {copiedDetail === 'routing' ? <Check className="w-3.5 h-3.5 text-[#0F7B45]" /> : <Copy className="w-3.5 h-3.5" />}
+                                  </button>
+                                </>
+                              ) : (
+                                <span style={{ color: MUTED }}>Not available</span>
+                              )}
                             </dd>
                           </div>
                           <div className="flex justify-between items-center gap-2 border-b border-[#EFF0F1] pb-2">
                             <dt style={{ color: MUTED }}>Account number</dt>
                             <dd className="flex items-center gap-1.5 font-mono" style={{ color: INK }}>
-                              <span>{showAcctNums ? (selected.accountNumber || `000000${selected.mask || '0000'}`) : `••••••${(selected.accountNumber || selected.mask || '0000').slice(-4)}`}</span>
-                              <button
-                                type="button"
-                                onClick={() => copyDetail('account', selected.accountNumber || `000000${selected.mask || '0000'}`)}
-                                className="p-0.5 rounded hover:bg-[#F2F6FB] cursor-pointer"
-                                style={{ color: BTN_BLUE }}
-                                title="Copy account number"
-                              >
-                                {copiedDetail === 'account' ? <Check className="w-3.5 h-3.5 text-[#0F7B45]" /> : <Copy className="w-3.5 h-3.5" />}
-                              </button>
+                              {realAccountNumber(selected) ? (
+                                <>
+                                  <span>
+                                    {showAcctNums
+                                      ? realAccountNumber(selected)
+                                      : `••••••${realAccountNumber(selected).slice(-4)}`}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => copyDetail('account', realAccountNumber(selected))}
+                                    className="p-0.5 rounded hover:bg-[#F2F6FB] cursor-pointer"
+                                    style={{ color: BTN_BLUE }}
+                                    title="Copy account number"
+                                  >
+                                    {copiedDetail === 'account' ? <Check className="w-3.5 h-3.5 text-[#0F7B45]" /> : <Copy className="w-3.5 h-3.5" />}
+                                  </button>
+                                </>
+                              ) : (
+                                <span style={{ color: MUTED }}>Not available</span>
+                              )}
                             </dd>
                           </div>
                         </>
@@ -2052,8 +2152,8 @@ export const BankingDashboard: React.FC<Props> = ({
             <div className="mt-4 border rounded-[6px] p-4 bg-[#FAFBFC] space-y-2 text-[13px]" style={{ borderColor: LINE }}>
               <div className="flex justify-between"><span style={{ color: MUTED }}>Account holder</span><span className="font-semibold" style={{ color: INK }}>{user.fullName}</span></div>
               <div className="flex justify-between"><span style={{ color: MUTED }}>Account</span><span className="font-semibold" style={{ color: INK }}>{selected.name}</span></div>
-              <div className="flex justify-between"><span style={{ color: MUTED }}>Routing number</span><span className="font-mono font-semibold" style={{ color: INK }}>{selected.routingNumber || '021000021'}</span></div>
-              <div className="flex justify-between"><span style={{ color: MUTED }}>Account number</span><span className="font-mono font-semibold" style={{ color: INK }}>{selected.accountNumber || `000000${selected.mask || '0000'}`}</span></div>
+              <div className="flex justify-between"><span style={{ color: MUTED }}>Routing number</span><span className="font-mono font-semibold" style={{ color: INK }}>{realRoutingNumber(selected) || 'Not available'}</span></div>
+              <div className="flex justify-between"><span style={{ color: MUTED }}>Account number</span><span className="font-mono font-semibold" style={{ color: INK }}>{realAccountNumber(selected) || 'Not available'}</span></div>
             </div>
             <div className="mt-5 flex justify-end gap-2 print:hidden">
               <OutlineBtn onClick={() => window.print()}>Print / Save PDF</OutlineBtn>

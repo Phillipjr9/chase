@@ -61,6 +61,7 @@ export interface AdminUserRow {
   accountCount: number;
   transactionCount?: number;
   depositBalance: number;
+  retirementBalance?: number;
   cardBalance: number;
   loanBalance?: number;
 }
@@ -70,6 +71,7 @@ export interface AdminMetrics {
   suspendedUsers: number;
   accounts: number;
   deposits: number;
+  retirementBalances?: number;
   cardBalances: number;
   loanBalances?: number;
   scheduledPayments: number;
@@ -236,6 +238,9 @@ export interface SimulatorSettings {
   allowEnrollment: boolean;
   allowCustomerPasswordReset: boolean;
   rootSupportContact?: { email: string; phone: string };
+  /** System-wide support number shown across the app (super admin editable only). */
+  supportPhone?: string;
+  supportTdd?: string;
 }
 
 export class AdminApiError extends Error {

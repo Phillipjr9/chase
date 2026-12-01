@@ -154,7 +154,7 @@ export interface ContactCard {
 export const CONTACT_CARDS: ContactCard[] = [
   {
     id: 'call',
-    title: 'Call us — 1-800-935-9935',
+    title: 'Call us',
     detail: '24/7 personal banking support. Say “representative” to reach a specialist.',
     actionLabel: 'See all contact options',
   },

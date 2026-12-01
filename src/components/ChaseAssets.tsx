@@ -226,6 +226,8 @@ export const iconForAccountType = (type: string): IconName => {
       return 'piggy';
     case 'cd':
       return 'chartLine';
+    case '401k':
+      return 'briefcase';
     case 'auto-loan':
       return 'car';
     case 'mortgage':
@@ -251,6 +253,64 @@ export const BrandLogo: React.FC<{
       <img
         src={CHASE_ASSETS.brands[brand]}
         alt={alt}
+        className="max-w-full max-h-full object-contain"
+        draggable={false}
+      />
+    </span>
+  );
+};
+
+/* Employers whose official brand mark ships with the app. Everything else
+   falls back to the J.P. Morgan retirement-services wordmark. */
+const EMPLOYER_BRANDS: Record<string, BrandKey> = {
+  'target': 'target',
+  'starbucks': 'starbucks',
+  'netflix': 'netflix',
+  'nike': 'nike',
+  'united airlines': 'united',
+  'southwest airlines': 'southwest',
+  'spotify': 'spotify',
+  'uber': 'uber',
+  'airbnb': 'airbnb',
+  'doordash': 'doordash',
+  'instacart': 'instacart',
+  'lyft': 'lyft',
+  'adidas': 'adidas',
+};
+
+/** Resolve any employer label (e.g. "Starbucks Corporation") to a shipped logo. */
+export const employerBrandKey = (employer?: string | null): BrandKey | null => {
+  const needle = String(employer || '').trim().toLowerCase();
+  if (!needle) return null;
+  const direct = EMPLOYER_BRANDS[needle];
+  if (direct) return direct;
+  const token = Object.keys(EMPLOYER_BRANDS).find(
+    (name) => needle === name || needle.startsWith(`${name} `) || needle.includes(` ${name}`)
+  );
+  return token ? EMPLOYER_BRANDS[token] : null;
+};
+
+/** Official J.P. Morgan wordmark on a crisp tile — used for 401(k) plan accounts */
+export const RetirementPlanLogo: React.FC<{
+  size?: 'sm' | 'md' | 'lg';
+  className?: string;
+  employer?: string | null;
+}> = ({ size = 'md', className = '', employer }) => {
+  const box =
+    size === 'lg'
+      ? 'w-[68px] h-[44px] px-1.5'
+      : size === 'sm'
+        ? 'w-9 h-9 p-1.5'
+        : 'w-11 h-11 p-2';
+  const brand = employerBrandKey(employer);
+  return (
+    <span
+      className={`${box} ${className} rounded-[5px] bg-white border border-[#E4E6E8] flex items-center justify-center shrink-0 overflow-hidden`}
+      title={brand ? `${employer} · retirement plan` : 'J.P. Morgan Retirement Plan Services'}
+    >
+      <img
+        src={brand ? CHASE_ASSETS.brands[brand] : CHASE_ASSETS.subBrands.jpmwm}
+        alt={brand ? String(employer) : 'J.P. Morgan'}
         className="max-w-full max-h-full object-contain"
         draggable={false}
       />

@@ -18,7 +18,7 @@ import {
   CreditCard,
   Settings as SettingsIcon,
 } from 'lucide-react';
-import { ChaseCardImage, ChaseIcon, cardProductFor, iconForAccountType } from './ChaseAssets';
+import { ChaseCardImage, ChaseIcon, RetirementPlanLogo, cardProductFor, iconForAccountType } from './ChaseAssets';
 import { Spinner } from './Loading';
 import {
   User,
@@ -442,11 +442,11 @@ export const SettingsPage: React.FC<Props> = ({ user, onUpdateUser, onSignOut, i
                   {user.accounts
                     .filter((a) => a.type === 'checking' || a.type === 'savings' || a.type === 'cd')
                     .map((a) => {
-                      const routing = a.routingNumber || '021000021';
-                      const acctNum = a.accountNumber || `000000${a.mask || '0000'}`;
+                      const routing = (a.routingNumber || '').trim();
+                      const acctNum = (a.accountNumber || '').trim();
                       const isShown = !!revealedNumbers[a.id];
-                      const maskedRouting = `•••••${routing.slice(-4)}`;
-                      const maskedAcct = `••••••${acctNum.slice(-4)}`;
+                      const maskedRouting = routing ? `•••••${routing.slice(-4)}` : 'Not available';
+                      const maskedAcct = acctNum ? `••••••${acctNum.slice(-4)}` : 'Not available';
                       return (
                         <div key={a.id} className="border rounded-[6px] p-4 bg-[#FAFBFC]" style={{ borderColor: LINE }}>
                           <div className="flex items-center justify-between gap-2 mb-3">
@@ -469,12 +469,13 @@ export const SettingsPage: React.FC<Props> = ({ user, onUpdateUser, onSignOut, i
                               <div>
                                 <p className="text-[11px] uppercase tracking-wider font-semibold" style={{ color: FAINT }}>Routing number</p>
                                 <p className="text-[14px] font-mono font-semibold mt-0.5" style={{ color: INK }}>
-                                  {isShown ? routing : maskedRouting}
+                                  {isShown && routing ? routing : maskedRouting}
                                 </p>
                               </div>
                               <button
                                 type="button"
-                                onClick={() => copyField(`${a.id}-routing`, routing)}
+                                disabled={!routing}
+                                onClick={() => routing && copyField(`${a.id}-routing`, routing)}
                                 className="inline-flex items-center gap-1 text-[12px] font-semibold px-2.5 py-1 rounded-[4px] hover:bg-[#F2F6FB] cursor-pointer"
                                 style={{ color: BLUE }}
                                 title="Copy routing number"
@@ -487,12 +488,13 @@ export const SettingsPage: React.FC<Props> = ({ user, onUpdateUser, onSignOut, i
                               <div>
                                 <p className="text-[11px] uppercase tracking-wider font-semibold" style={{ color: FAINT }}>Account number</p>
                                 <p className="text-[14px] font-mono font-semibold mt-0.5" style={{ color: INK }}>
-                                  {isShown ? acctNum : maskedAcct}
+                                  {isShown && acctNum ? acctNum : maskedAcct}
                                 </p>
                               </div>
                               <button
                                 type="button"
-                                onClick={() => copyField(`${a.id}-acct`, acctNum)}
+                                disabled={!acctNum}
+                                onClick={() => acctNum && copyField(`${a.id}-acct`, acctNum)}
                                 className="inline-flex items-center gap-1 text-[12px] font-semibold px-2.5 py-1 rounded-[4px] hover:bg-[#F2F6FB] cursor-pointer"
                                 style={{ color: BLUE }}
                                 title="Copy account number"
@@ -610,6 +612,12 @@ export const SettingsPage: React.FC<Props> = ({ user, onUpdateUser, onSignOut, i
                           <span className="w-[64px] shrink-0">
                             <ChaseCardImage product={cardProductFor(acct.name, acct.type)} className="rounded-[4px]" />
                           </span>
+                        ) : acct.type === '401k' ? (
+                          <RetirementPlanLogo
+                            size="lg"
+                            className="w-[64px] h-[40px]"
+                            employer={acct.employer}
+                          />
                         ) : (
                           <span className="w-[64px] h-[40px] rounded-[5px] bg-[#EEF3F8] flex items-center justify-center shrink-0">
                             <ChaseIcon name={iconForAccountType(acct.type)} size={22} />
@@ -621,6 +629,7 @@ export const SettingsPage: React.FC<Props> = ({ user, onUpdateUser, onSignOut, i
                           </p>
                           <p className="text-[12px]" style={{ color: MUTED }}>
                             {acct.name} · {fmtMoney(acct.balance)}
+                            {acct.type === '401k' && acct.employer?.trim() ? ` · ${acct.employer.trim()}` : ''}
                             {acct.isPrimary && <span className="ml-2 font-semibold" style={{ color: BLUE }}>· Primary</span>}
                             {acct.hidden && <span className="ml-2 font-semibold text-[#B42318]">· Hidden</span>}
                           </p>

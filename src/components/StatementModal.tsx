@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Printer, Download, X, FileText, Landmark } from 'lucide-react';
 import { jsPDF } from 'jspdf';
+import { useSupportContact } from '../hooks/useSupportContact';
 import type { Account, User } from '../banking/store';
 import { ChaseLogo } from './ChaseLogo';
 
@@ -84,6 +85,7 @@ export const StatementModal: React.FC<StatementModalProps> = ({
   initialTab = 'statement',
   onClose,
 }) => {
+  const { supportPhone, supportTdd } = useSupportContact();
   const accounts = user.accounts || [];
   const [selectedAccountId, setSelectedAccountId] = useState<string>(
     initialAccountId && accounts.some((a) => a.id === initialAccountId)
@@ -105,6 +107,7 @@ export const StatementModal: React.FC<StatementModalProps> = ({
         closingBalance: 0,
         totalCredits: 0,
         totalDebits: 0,
+        retirement: null,
       };
     }
     const sorted = [...(account.transactions || [])].sort(
@@ -136,12 +139,29 @@ export const StatementModal: React.FC<StatementModalProps> = ({
       }
     }
 
+    const retirement =
+      account.type === '401k'
+        ? inPeriod.reduce(
+            (acc, t) => {
+              const description = String(t.description || '');
+              const amount = Number(t.amount || 0);
+              if (/employer (401\(k\) )?match/i.test(description)) acc.match += amount;
+              else if (/market (gain|loss)/i.test(description)) acc.growth += amount;
+              else if (/employee 401\(k\) contribution|401\(k\) contribution/i.test(description))
+                acc.employee += amount;
+              return acc;
+            },
+            { employee: 0, match: 0, growth: 0 }
+          )
+        : null;
+
     return {
       txs: [...inPeriod].reverse(),
       openingBalance,
       closingBalance,
       totalCredits,
       totalDebits,
+      retirement,
     };
   }, [account, period]);
 
@@ -159,17 +179,14 @@ export const StatementModal: React.FC<StatementModalProps> = ({
         }
       }
     }
-    if (postedInterest === 0) {
-      for (const a of interestBearing) {
-        const rate = (Number(a.apr) || (a.type === 'cd' ? 4.25 : 2.15)) / 100;
-        postedInterest += Math.max(0, Number(a.balance || 0)) * rate * 0.75;
-      }
-    }
-
     const mortgage = accounts.find((a) => a.type === 'mortgage');
     const mortgagePrincipal = Number(mortgage?.balance || 0);
-    const mortgageRate = (Number(mortgage?.apr) || 6.25) / 100;
-    const mortgageInterestPaid = mortgage ? mortgagePrincipal * mortgageRate * 0.85 : 0;
+    /* Report only interest that was actually posted to the account. */
+    const mortgageInterestPaid = (mortgage?.transactions || []).reduce((sum, t) => {
+      return Number(t.amount) > 0 && /interest/i.test(`${cleanTxDesc(t.description)} ${t.category}`)
+        ? sum + Number(t.amount)
+        : sum;
+    }, 0);
 
     return {
       year,
@@ -245,7 +262,11 @@ export const StatementModal: React.FC<StatementModalProps> = ({
     y += 14;
     doc.setFontSize(8.5);
     doc.setTextColor(100, 116, 139);
-    doc.text('Customer Service: Chase.com  |  1-800-935-9935  |  TDD: 1-800-242-7383', margin, y);
+    doc.text(
+      `Customer Service: Chase.com${supportPhone ? `  |  ${supportPhone}` : ''}${supportTdd ? `  |  TDD: ${supportTdd}` : ''}`,
+      margin,
+      y
+    );
     y += 20;
 
     // Summary Box
@@ -507,7 +528,7 @@ export const StatementModal: React.FC<StatementModalProps> = ({
                 </div>
               )}
               <p className="mt-2 text-[11px] text-slate-500">
-                Customer Service: 1-800-935-9935 · chase.com
+                Customer Service: {supportPhone || 'chase.com'} · chase.com
               </p>
             </div>
           </div>
@@ -554,6 +575,77 @@ export const StatementModal: React.FC<StatementModalProps> = ({
                   </div>
                 </div>
 
+                {account.type === '401k' && (
+                  <div className="mt-3 rounded border border-slate-300 bg-white p-4">
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-[#081427]">
+                      Retirement Plan Summary
+                    </h4>
+                    <div className="mt-2 grid grid-cols-2 gap-3 text-[12px] sm:grid-cols-4">
+                      <div>
+                        <div className="text-slate-500">Plan sponsor</div>
+                        <div className="font-bold text-slate-900">
+                          {account.employer?.trim() || 'Not set'}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-slate-500">Employee contributions</div>
+                        <div className="font-bold text-slate-900 tabular-nums">
+                          {fmtCurrency(statementSummary.retirement?.employee || 0)}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-slate-500">Employer match</div>
+                        <div className="font-bold text-slate-900 tabular-nums">
+                          {fmtCurrency(statementSummary.retirement?.match || 0)}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-slate-500">Market gain / loss</div>
+                        <div
+                          className={`font-bold tabular-nums ${
+                            (statementSummary.retirement?.growth || 0) < 0
+                              ? 'text-rose-700'
+                              : 'text-emerald-700'
+                          }`}
+                        >
+                          {fmtCurrency(statementSummary.retirement?.growth || 0)}
+                        </div>
+                      </div>
+                      {account.deferralPct != null && (
+                        <div>
+                          <div className="text-slate-500">Employee deferral</div>
+                          <div className="font-bold text-slate-900">{account.deferralPct}%</div>
+                        </div>
+                      )}
+                      {account.matchPct != null && (
+                        <div>
+                          <div className="text-slate-500">Match rate</div>
+                          <div className="font-bold text-slate-900">
+                            {account.matchPct}% of deferral
+                          </div>
+                        </div>
+                      )}
+                      {account.vestingPct != null && (
+                        <div>
+                          <div className="text-slate-500">Vested</div>
+                          <div className="font-bold text-slate-900">{account.vestingPct}%</div>
+                        </div>
+                      )}
+                      {account.beneficiaryName?.trim() && (
+                        <div>
+                          <div className="text-slate-500">Beneficiary</div>
+                          <div className="font-bold text-slate-900">
+                            {account.beneficiaryName.trim()}
+                            {account.beneficiaryRelationship?.trim()
+                              ? ` (${account.beneficiaryRelationship.trim()})`
+                              : ''}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
                 {/* Authentic Chase Customer Service Information Bar */}
                 <div className="mb-4 rounded border border-slate-300 bg-[#F8FAFC] px-4 py-2.5 text-[11px] text-slate-700 flex flex-wrap items-center justify-between gap-2">
                   <div>
@@ -562,8 +654,10 @@ export const StatementModal: React.FC<StatementModalProps> = ({
                   </div>
                   <div className="flex flex-wrap gap-x-4 gap-y-1 font-medium text-slate-700">
                     <span>Web site: <strong>Chase.com</strong></span>
-                    <span>Service Center: <strong>1-800-935-9935</strong></span>
-                    <span>TDD: <strong>1-800-242-7383</strong></span>
+                    {supportPhone && (
+                      <span>Service Center: <strong>{supportPhone}</strong></span>
+                    )}
+                    {supportTdd && <span>TDD: <strong>{supportTdd}</strong></span>}
                   </div>
                 </div>
 
@@ -703,7 +797,7 @@ export const StatementModal: React.FC<StatementModalProps> = ({
                       {taxSummary.interestAccounts.map((a) => (
                         <li key={a.id}>
                           {a.name} (•••• {a.mask}) — Current Balance {fmtCurrency(a.balance)} · APY{' '}
-                          {(Number(a.apr) || (a.type === 'cd' ? 4.25 : 2.15)).toFixed(2)}%
+                          {a.apr === undefined ? 'Not set' : `${Number(a.apr).toFixed(2)}%`}
                         </li>
                       ))}
                     </ul>

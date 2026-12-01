@@ -382,6 +382,9 @@ const DEFAULT_SIMULATOR_SETTINGS = {
   allowEnrollment: true,
   allowCustomerPasswordReset: true,
   rootSupportContact: { email: '', phone: '' },
+  /* System-wide support number shown across the app. Super admin editable only. */
+  supportPhone: '1-800-935-9935',
+  supportTdd: '1-800-242-7383',
   superAdminSessionVersion: 0,
 };
 
@@ -394,6 +397,8 @@ export function getSimulatorSettings() {
       email: stored.rootSupportContact?.email || '',
       phone: stored.rootSupportContact?.phone || '',
     },
+    supportPhone: String(stored.supportPhone ?? DEFAULT_SIMULATOR_SETTINGS.supportPhone),
+    supportTdd: String(stored.supportTdd ?? DEFAULT_SIMULATOR_SETTINGS.supportTdd),
     superAdminSessionVersion: Number(stored.superAdminSessionVersion || 0),
   };
 }

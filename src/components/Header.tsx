@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { useSupportContact } from '../hooks/useSupportContact';
 import {
   Search,
   ChevronDown,
@@ -36,6 +37,7 @@ export const Header: React.FC<HeaderProps> = ({
   onGoToDashboard,
   onSignOut,
 }) => {
+  const { supportPhone } = useSupportContact();
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [serviceMenuOpen, setServiceMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -197,7 +199,13 @@ export const Header: React.FC<HeaderProps> = ({
                     <span>Security &amp; Fraud Center</span>
                   </button>
                   <div className="mt-2 pt-2 border-t border-[#E9E9E9] px-2 text-[12px] text-[#565A5D]">
-                    24/7 Support: <strong className="text-[#131313]">1-800-935-9935</strong>
+                    {supportPhone ? (
+                      <>
+                        24/7 Support: <strong className="text-[#131313]">{supportPhone}</strong>
+                      </>
+                    ) : (
+                      `24/7 Support ${'·'} chase.com`
+                    )}
                   </div>
                 </div>
               )}

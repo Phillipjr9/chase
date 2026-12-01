@@ -21,6 +21,7 @@ import {
   markCreditAlertsRead,
   setCreditGoal,
   simulateCredit,
+  enrollCreditJourney,
 } from '../banking/store';
 import { Spinner } from './Loading';
 
@@ -167,7 +168,77 @@ const OutlineBtn: React.FC<{ children: React.ReactNode; onClick: () => void; dis
   </button>
 );
 
+/** Enrollment / pending states shown until a real score has been recorded. */
+const CreditNotEnrolled: React.FC<Props & { enrolled: boolean }> = ({
+  enrolled,
+  onUpdateUser,
+}) => {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const enroll = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      onUpdateUser(await enrollCreditJourney());
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Enrollment failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="max-w-[1240px] mx-auto px-4 sm:px-8 py-8">
+      <div className="rounded-[6px] border bg-white p-6" style={{ borderColor: LINE }}>
+        <div className="flex items-center gap-2">
+          <ShieldCheck className="w-5 h-5" style={{ color: BLUE }} />
+          <h1 className="text-[19px] font-semibold" style={{ color: INK }}>
+            Chase Credit Journey®
+          </h1>
+        </div>
+        {enrolled ? (
+          <>
+            <p className="mt-2 text-[13.5px]" style={{ color: MUTED }}>
+              You&apos;re enrolled. Your first score, factors and monitoring alerts appear here as
+              soon as Chase records a score for this profile.
+            </p>
+            <p className="mt-2 text-[12.5px]" style={{ color: FAINT }}>
+              Checking your score never affects it.
+            </p>
+          </>
+        ) : (
+          <>
+            <p className="mt-2 text-[13.5px]" style={{ color: MUTED }}>
+              No credit score is on file for this profile yet. Enroll to start monitoring — your
+              first score appears once it has been recorded.
+            </p>
+            <button
+              type="button"
+              onClick={enroll}
+              disabled={busy}
+              className="mt-4 inline-flex items-center gap-2 px-4 py-2 rounded-[4px] text-[13px] font-semibold text-white cursor-pointer disabled:opacity-60"
+              style={{ backgroundColor: BLUE }}
+            >
+              {busy ? 'Enrolling…' : 'Enroll in Credit Journey'}
+            </button>
+            {error && <p className="mt-2 text-[12.5px] text-[#B42318]">{error}</p>}
+          </>
+        )}
+      </div>
+    </div>
+  );
+};
+
 export const CreditJourney: React.FC<Props> = ({ user, onUpdateUser }) => {
+  const credit = user.credit;
+  if (!credit?.enrolled || !(Number(credit.score) > 0)) {
+    return <CreditNotEnrolled user={user} onUpdateUser={onUpdateUser} enrolled={!!credit?.enrolled} />;
+  }
+  return <CreditJourneyProfile user={user} onUpdateUser={onUpdateUser} />;
+};
+
+const CreditJourneyProfile: React.FC<Props> = ({ user, onUpdateUser }) => {
   const credit = user.credit!;
   const [tab, setTab] = useState<Tab>('overview');
   const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);

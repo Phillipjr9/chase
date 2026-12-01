@@ -122,8 +122,8 @@ export const WealthCreditTab: React.FC<WealthCreditProps> = ({
   useEffect(() => {
     if (!selectedUser) return;
     setCash(String(selectedUser.investments?.cash ?? 12500));
-    setScore(String(selectedUser.credit?.score ?? 760));
-    setGoal(String(selectedUser.credit?.goal ?? 800));
+    setScore(selectedUser.credit?.enrolled ? String(selectedUser.credit.score) : '');
+    setGoal(selectedUser.credit?.goal ? String(selectedUser.credit.goal) : '');
     const cards = (selectedUser.accounts || []).filter((a) => a.type === 'credit-card');
     setPointsCardId(cards[0]?.id || '');
     setHomeAddr(selectedUser.home?.address || selectedUser.address || '245 Park Ave, New York, NY 10167');
@@ -225,16 +225,19 @@ export const WealthCreditTab: React.FC<WealthCreditProps> = ({
 
   const saveCreditJourney = async (e: React.FormEvent) => {
     e.preventDefault();
-    const nextScore = Math.min(850, Math.max(300, Math.round(Number(score) || 760)));
-    const nextGoal = Math.min(850, Math.max(300, Math.round(Number(goal) || 800)));
+    /* A score must be entered — nothing is invented. */
+    if (!score.trim() || !Number.isFinite(Number(score))) return;
+    const nextScore = Math.min(850, Math.max(300, Math.round(Number(score))));
+    const nextGoal = Math.min(850, Math.max(300, Math.round(Number(goal) || Number(score))));
     const prevScore = selectedUser.credit?.score ?? nextScore;
     const delta = nextScore - prevScore;
     const baseCredit = selectedUser.credit || {
+      enrolled: true,
       score: nextScore,
       bureau: 'Experian®',
       model: 'VantageScore® 3.0',
       goal: nextGoal,
-      enrolledAt: selectedUser.createdAt,
+      enrolledAt: new Date().toISOString(),
       history: [{ weeksAgo: 0, score: nextScore }],
       factors: [],
       changes: [],
@@ -265,8 +268,10 @@ export const WealthCreditTab: React.FC<WealthCreditProps> = ({
         ...selectedUser,
         credit: {
           ...baseCredit,
+          enrolled: true,
           score: nextScore,
           goal: nextGoal,
+          enrolledAt: baseCredit.enrolledAt || new Date().toISOString(),
           history: nextHistory,
           changes: nextChanges,
         },
@@ -674,7 +679,12 @@ export const WealthCreditTab: React.FC<WealthCreditProps> = ({
             />
             <div className="space-y-1 text-[12px]">
               <p className="font-semibold text-gray-900">
-                Current Score: <span className="text-[#1A4488] text-[16px]">{selectedUser.credit?.score ?? 760}</span>
+                Current Score:{' '}
+                <span className="text-[#1A4488] text-[16px]">
+                  {selectedUser.credit?.enrolled && selectedUser.credit.score
+                    ? selectedUser.credit.score
+                    : 'Not enrolled'}
+                </span>
               </p>
               <p className="text-gray-500">Target Goal: {selectedUser.credit?.goal ?? 800}</p>
               <p className="text-gray-500">

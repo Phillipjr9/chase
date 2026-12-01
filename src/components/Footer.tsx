@@ -3,6 +3,7 @@ import type { FormEvent } from 'react';
 import { ArrowRight, ArrowUp, ArrowUpRight, CheckCircle2, ChevronDown, X } from 'lucide-react';
 import { ChaseLogo } from './ChaseLogo';
 import { ChaseIcon, FdicBadge } from './ChaseAssets';
+import { useSupportContact } from '../hooks/useSupportContact';
 import { CONTACT_CARDS, DIGITAL_LINKS, FOOTER_GROUPS, LEGAL_LINKS, PRODUCT_PILLARS, SOCIAL_LINKS } from '../data/footerData';
 import type { FooterDialogId, FooterLink } from '../data/footerData';
 import './Footer.css';
@@ -32,6 +33,7 @@ function scrollToTop() {
 
 export function Footer({ onAction, onHome, variant = 'public', userLabel, spanishMode = false }: FooterProps) {
   const [openGroups, setOpenGroups] = useState<string[]>(['support']);
+  const { supportPhone } = useSupportContact();
   const [openPillars, setOpenPillars] = useState(false);
   const [activeDialog, setActiveDialog] = useState<FooterDialogId | null>(null);
   const id = useId();
@@ -116,7 +118,11 @@ export function Footer({ onAction, onHome, variant = 'public', userLabel, spanis
                 }
                 className="footer-contact-card"
               >
-                <span className="footer-contact-title">{card.title}</span>
+                <span className="footer-contact-title">
+                  {card.id === 'call' && supportPhone
+                    ? `Call us — ${supportPhone}`
+                    : card.title}
+                </span>
                 <span className="footer-contact-detail">{card.detail}</span>
                 <span className="footer-contact-link">
                   {card.actionLabel}
