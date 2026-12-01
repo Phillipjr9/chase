@@ -1080,7 +1080,13 @@ export const AccountsTab: React.FC<AccountsProps> = ({
                   </label>
                   <label className="block">
                     <span className="block text-[10.5px] font-semibold text-gray-500 dark:text-gray-400 mb-1">
-                      {isCard ? 'Credit Limit ($)' : isLoan ? 'Monthly Payment ($)' : 'APR / APY (%)'}
+                      {isCard
+                        ? 'Credit Limit ($)'
+                        : isLoan
+                          ? 'Monthly Payment ($)'
+                          : account.type === '401k'
+                            ? 'Rate of Return (%)'
+                            : 'APR / APY (%)'}
                     </span>
                     {isCard ? (
                       <TextInput
@@ -1128,7 +1134,11 @@ export const AccountsTab: React.FC<AccountsProps> = ({
                   </label>
                   <label className="block">
                     <span className="block text-[10.5px] font-semibold text-gray-500 dark:text-gray-400 mb-1">
-                      {isCard ? 'Ultimate Rewards® Pts' : 'APR (%)'}
+                      {isCard
+                        ? 'Ultimate Rewards® Pts'
+                        : account.type === '401k'
+                          ? 'Rate of Return (%)'
+                          : 'APR (%)'}
                     </span>
                     {isCard ? (
                       <TextInput

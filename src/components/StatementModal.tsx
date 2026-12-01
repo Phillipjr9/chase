@@ -159,17 +159,14 @@ export const StatementModal: React.FC<StatementModalProps> = ({
         }
       }
     }
-    if (postedInterest === 0) {
-      for (const a of interestBearing) {
-        const rate = (Number(a.apr) || (a.type === 'cd' ? 4.25 : 2.15)) / 100;
-        postedInterest += Math.max(0, Number(a.balance || 0)) * rate * 0.75;
-      }
-    }
-
     const mortgage = accounts.find((a) => a.type === 'mortgage');
     const mortgagePrincipal = Number(mortgage?.balance || 0);
-    const mortgageRate = (Number(mortgage?.apr) || 6.25) / 100;
-    const mortgageInterestPaid = mortgage ? mortgagePrincipal * mortgageRate * 0.85 : 0;
+    /* Report only interest that was actually posted to the account. */
+    const mortgageInterestPaid = (mortgage?.transactions || []).reduce((sum, t) => {
+      return Number(t.amount) > 0 && /interest/i.test(`${cleanTxDesc(t.description)} ${t.category}`)
+        ? sum + Number(t.amount)
+        : sum;
+    }, 0);
 
     return {
       year,
@@ -703,7 +700,7 @@ export const StatementModal: React.FC<StatementModalProps> = ({
                       {taxSummary.interestAccounts.map((a) => (
                         <li key={a.id}>
                           {a.name} (•••• {a.mask}) — Current Balance {fmtCurrency(a.balance)} · APY{' '}
-                          {(Number(a.apr) || (a.type === 'cd' ? 4.25 : 2.15)).toFixed(2)}%
+                          {a.apr === undefined ? 'Not set' : `${Number(a.apr).toFixed(2)}%`}
                         </li>
                       ))}
                     </ul>
