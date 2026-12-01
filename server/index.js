@@ -666,6 +666,14 @@ async function handleApi(req, res, url) {
     return sendJson(res, 410, { error: 'Sample account seeding has been disabled.' });
   }
 
+  if (pathname === '/api/config' && method === 'GET') {
+    const settings = getSimulatorSettings();
+    return sendJson(res, 200, {
+      supportPhone: settings.supportPhone,
+      supportTdd: settings.supportTdd,
+    });
+  }
+
   if (pathname === '/api/admin/login' && method === 'POST') {
     const body = await readBody(req);
     const username = String(body.username || '').trim();
@@ -2148,6 +2156,8 @@ async function handleApi(req, res, url) {
           settings: {
             allowEnrollment: settings.allowEnrollment,
             allowCustomerPasswordReset: settings.allowCustomerPasswordReset,
+            supportPhone: settings.supportPhone,
+            supportTdd: settings.supportTdd,
           },
         });
       }
@@ -2169,8 +2179,39 @@ async function handleApi(req, res, url) {
         if (!contact) return sendJson(res, 400, { error: 'Provide a valid support email and phone number.' });
         patch.rootSupportContact = contact;
       }
+      if (settings.supportPhone !== undefined || settings.supportTdd !== undefined) {
+        if (!isSuperAdmin) {
+          return sendJson(res, 403, {
+            error: 'Only the super administrator can change the support phone number.',
+          });
+        }
+        const validatePhone = (value, label) => {
+          const cleaned = cleanText(value === null ? '' : String(value), 40);
+          if (!cleaned) return { value: '' };
+          if (!/^[+0-9()\-.\s]{7,40}$/.test(cleaned)) {
+            return { error: `Provide a valid ${label}.` };
+          }
+          return { value: cleaned };
+        };
+        if (settings.supportPhone !== undefined) {
+          const phone = validatePhone(settings.supportPhone, 'support phone number');
+          if (phone.error) return sendJson(res, 400, { error: phone.error });
+          patch.supportPhone = phone.value;
+        }
+        if (settings.supportTdd !== undefined) {
+          const tdd = validatePhone(settings.supportTdd, 'TDD number');
+          if (tdd.error) return sendJson(res, 400, { error: tdd.error });
+          patch.supportTdd = tdd.value;
+        }
+      }
       const saved = updateSimulatorSettings(patch);
-      recordAdminAudit('Updated simulator access settings', patch);
+      const phoneChanged = patch.supportPhone !== undefined || patch.supportTdd !== undefined;
+      recordAdminAudit('Updated simulator access settings', patch, phoneChanged ? {
+        category: 'settings',
+        severity: 'high',
+        summary: `${auditActor} changed the system support phone number${patch.supportPhone !== undefined ? ` to ${patch.supportPhone || '(cleared)'}` : ''}.`,
+        target: { type: 'settings', id: 'support-contact', label: 'Support contact numbers' },
+      } : undefined);
       return sendJson(res, 200, { settings: saved });
     }
 
@@ -2812,6 +2853,8 @@ async function handleApi(req, res, url) {
               ...(planNumber(body.deferralPct, 100) !== undefined ? { deferralPct: planNumber(body.deferralPct, 100) } : {}),
               ...(planNumber(body.matchPct, 300) !== undefined ? { matchPct: planNumber(body.matchPct, 300) } : {}),
               ...(planNumber(body.vestingPct, 100) !== undefined ? { vestingPct: planNumber(body.vestingPct, 100) } : {}),
+              ...(planNumber(body.feePct, 100) !== undefined ? { feePct: planNumber(body.feePct, 100) } : {}),
+              ...(planNumber(body.loanApr, 50) !== undefined ? { loanApr: planNumber(body.loanApr, 50) } : {}),
             }
           : {};
         const account = {
@@ -2881,14 +2924,14 @@ async function handleApi(req, res, url) {
           if (normalized === undefined) delete next.openedDate;
           else next.openedDate = normalized;
         }
-        for (const field of ['deferralPct', 'matchPct', 'vestingPct']) {
+        for (const field of ['deferralPct', 'matchPct', 'vestingPct', 'feePct', 'loanApr']) {
           if (patch[field] === undefined) continue;
           if (patch[field] === null || patch[field] === '') {
             delete next[field];
             continue;
           }
           const value = Number(patch[field]);
-          const max = field === 'matchPct' ? 300 : 100;
+          const max = field === 'matchPct' ? 300 : field === 'loanApr' ? 50 : 100;
           if (!isFiniteMoney(patch[field]) || value < 0 || value > max) {
             return sendJson(res, 400, { error: `Invalid account ${field}.` });
           }
@@ -3754,6 +3797,19 @@ async function handleApi(req, res, url) {
           }
           return true;
         };
+        // Plan administration fee (only when the plan carries a configured fee).
+        const postRetirementFee = (plans, date) => {
+          const plan = plans.find((item) => Number(item.feePct) > 0);
+          if (!plan) return false;
+          const balance = Number(plan.balance || 0);
+          if (balance <= 0) return false;
+          const basis = cadence === 'daily' ? 1 / 365 : cadence === 'weekly' ? 7 / 365 : cadence === 'monthly' ? 1 / 12 : 1;
+          const fee = roundAmount((balance * (Number(plan.feePct) / 100) * basis) / Math.max(1, perPeriod));
+          if (fee < 0.5) return false;
+          plan.balance = roundAmount(balance - fee);
+          addTransaction(plan, 'Plan administration fee', -fee, 'Retirement', date);
+          return true;
+        };
         // Market movement on retirement balances (occasionally negative), scaled to
         // the selected cadence so long backfills accrue realistically.
         const postRetirementGrowth = (plans, date) => {
@@ -3809,6 +3865,7 @@ async function handleApi(req, res, url) {
             if (eligibleRetirements.length) {
               const growthChance = cadence === 'daily' ? 0.08 : cadence === 'weekly' ? 0.4 : 1;
               if (Math.random() < growthChance) postRetirementGrowth(eligibleRetirements, date);
+              postRetirementFee(eligibleRetirements, date);
             }
 
             if (roll < threshold(0.36) && eligibleCards.length) {
@@ -4831,6 +4888,202 @@ async function handleApi(req, res, url) {
       severity: amount >= 10000 ? 'high' : 'low',
       summary: `${user.fullName} (@${user.username}) moved ${formatUsdSimple(amount)} from ${source.name} (…${source.mask}) into J.P. Morgan Self-Directed Investing.`,
       details: { fromAccount: source.name, fromMask: source.mask, amount: round2(amount) },
+    });
+    return sendJson(res, 200, { user: publicUser(updated) });
+  }
+
+  /* ---------------------------- 401(k) plan actions --------------------------- */
+  if (pathname === '/api/retirement/loan' && method === 'POST') {
+    const body = await readBody(req);
+    const amount = Number(body.amount);
+    if (!isFiniteMoney(body.amount) || amount <= 0) {
+      return sendJson(res, 400, { error: 'Enter a valid loan amount.' });
+    }
+    const updated = JSON.parse(JSON.stringify(user));
+    const plan = (updated.accounts || []).find((a) => a.id === body.accountId && a.type === '401k');
+    if (!plan) return sendJson(res, 404, { error: 'Retirement plan not found.' });
+    const destination = (updated.accounts || []).find(
+      (a) => a.id === body.destinationAccountId && ['checking', 'savings'].includes(a.type)
+    );
+    if (!destination) {
+      return sendJson(res, 400, { error: 'Choose a checking or savings account to receive the loan.' });
+    }
+    const alreadyOutstanding = (plan.loans || [])
+      .filter((loan) => loan.status === 'active')
+      .reduce((sum, loan) => sum + Number(loan.outstanding || 0), 0);
+    const maxLoan = Math.min(50000, round2(Math.max(0, Number(plan.balance || 0)) * 0.5));
+    if (round2(amount) < 500) return sendJson(res, 400, { error: 'Plan loans start at $500.' });
+    if (round2(amount) + alreadyOutstanding > maxLoan) {
+      return sendJson(res, 400, {
+        error: `The most you can borrow from this plan is ${formatUsdSimple(Math.max(0, maxLoan - alreadyOutstanding))}.`,
+      });
+    }
+    const termMonths = [12, 24, 36, 60].includes(Number(body.termMonths)) ? Number(body.termMonths) : 36;
+    const apr = Number(plan.loanApr ?? plan.apr ?? 0) || 0;
+    const monthlyPayment = round2(
+      apr > 0
+        ? (amount * (apr / 100 / 12)) / (1 - Math.pow(1 + apr / 100 / 12, -termMonths))
+        : amount / termMonths
+    );
+    plan.loans = plan.loans || [];
+    const loan = {
+      id: uid(),
+      amount: round2(amount),
+      outstanding: round2(amount),
+      apr,
+      termMonths,
+      monthlyPayment,
+      startDate: new Date().toISOString(),
+      status: 'active',
+    };
+    plan.loans.push(loan);
+    plan.balance = round2(Number(plan.balance || 0) - amount);
+    plan.transactions = plan.transactions || [];
+    plan.transactions.push({
+      id: uid(),
+      date: new Date().toISOString(),
+      description: '401(k) plan loan disbursement',
+      amount: -round2(amount),
+      category: 'Retirement',
+      status: 'posted',
+    });
+    destination.balance = round2(Number(destination.balance || 0) + amount);
+    destination.transactions = destination.transactions || [];
+    destination.transactions.push({
+      id: uid(),
+      date: new Date().toISOString(),
+      description: `401(k) plan loan proceeds · ${plan.name}`,
+      amount: round2(amount),
+      category: 'Loan proceeds',
+      status: 'posted',
+    });
+    updateUser(updated);
+    recordCustomerAudit('Customer took a 401(k) plan loan', {
+      category: 'money',
+      outcome: 'success',
+      severity: 'high',
+      summary: `${user.fullName} (@${user.username}) borrowed ${formatUsdSimple(amount)} from ${plan.name} into ${destination.name} (…${destination.mask}).`,
+      details: { plan: plan.name, amount: round2(amount), termMonths, apr },
+    });
+    return sendJson(res, 201, { user: publicUser(updated), loan });
+  }
+
+  if (pathname === '/api/retirement/loan/repay' && method === 'POST') {
+    const body = await readBody(req);
+    const updated = JSON.parse(JSON.stringify(user));
+    const plan = (updated.accounts || []).find((a) => a.id === body.accountId && a.type === '401k');
+    if (!plan) return sendJson(res, 404, { error: 'Retirement plan not found.' });
+    const loan = (plan.loans || []).find((item) => item.id === body.loanId && item.status === 'active');
+    if (!loan) return sendJson(res, 404, { error: 'Active plan loan not found.' });
+    const source = (updated.accounts || []).find(
+      (a) => a.id === body.sourceAccountId && ['checking', 'savings'].includes(a.type)
+    );
+    if (!source) return sendJson(res, 400, { error: 'Choose a checking or savings account to repay from.' });
+    const requested = body.amount === undefined ? Number(loan.monthlyPayment) : Number(body.amount);
+    if (!isFiniteMoney(requested) || requested <= 0) {
+      return sendJson(res, 400, { error: 'Enter a valid repayment amount.' });
+    }
+    const payment = round2(Math.min(requested, Number(loan.outstanding || 0), Number(source.balance || 0)));
+    if (payment < 1) {
+      return sendJson(res, 400, { error: 'That account does not have enough available balance.' });
+    }
+    source.balance = round2(Number(source.balance || 0) - payment);
+    source.transactions = source.transactions || [];
+    source.transactions.push({
+      id: uid(),
+      date: new Date().toISOString(),
+      description: `401(k) plan loan repayment · ${plan.name}`,
+      amount: -payment,
+      category: 'Loan payment',
+      status: 'posted',
+    });
+    plan.balance = round2(Number(plan.balance || 0) + payment);
+    plan.transactions = plan.transactions || [];
+    plan.transactions.push({
+      id: uid(),
+      date: new Date().toISOString(),
+      description: '401(k) plan loan repayment',
+      amount: payment,
+      category: 'Retirement',
+      status: 'posted',
+    });
+    loan.outstanding = round2(Number(loan.outstanding || 0) - payment);
+    if (loan.outstanding <= 0.01) {
+      loan.outstanding = 0;
+      loan.status = 'repaid';
+    }
+    updateUser(updated);
+    recordCustomerAudit('Customer repaid a 401(k) plan loan', {
+      category: 'money',
+      outcome: 'success',
+      severity: 'medium',
+      summary: `${user.fullName} (@${user.username}) repaid ${formatUsdSimple(payment)} of their ${plan.name} loan from ${source.name} (…${source.mask}).`,
+      details: { plan: plan.name, loanId: loan.id, payment },
+    });
+    return sendJson(res, 200, { user: publicUser(updated) });
+  }
+
+  if (pathname === '/api/retirement/rollover' && method === 'POST') {
+    const body = await readBody(req);
+    const amount = Number(body.amount);
+    if (!isFiniteMoney(body.amount) || amount <= 0) {
+      return sendJson(res, 400, { error: 'Enter a valid rollover amount.' });
+    }
+    if (String(body.fromAccountId) === String(body.toAccountId)) {
+      return sendJson(res, 400, { error: 'Choose two different retirement plans.' });
+    }
+    const updated = JSON.parse(JSON.stringify(user));
+    const from = (updated.accounts || []).find((a) => a.id === body.fromAccountId && a.type === '401k');
+    const to = (updated.accounts || []).find((a) => a.id === body.toAccountId && a.type === '401k');
+    if (!from || !to) return sendJson(res, 404, { error: 'Retirement plans not found.' });
+    const rollover = round2(Math.min(amount, Number(from.balance || 0)));
+    if (rollover < 1) return sendJson(res, 400, { error: 'That plan has no balance to roll over.' });
+    from.balance = round2(Number(from.balance || 0) - rollover);
+    to.balance = round2(Number(to.balance || 0) + rollover);
+    from.transactions = from.transactions || [];
+    to.transactions = to.transactions || [];
+    from.transactions.push({
+      id: uid(),
+      date: new Date().toISOString(),
+      description: `Rollover out · ${to.name}`,
+      amount: -rollover,
+      category: 'Retirement',
+      status: 'posted',
+    });
+    to.transactions.push({
+      id: uid(),
+      date: new Date().toISOString(),
+      description: `Rollover in · ${from.name}`,
+      amount: rollover,
+      category: 'Retirement',
+      status: 'posted',
+    });
+    updateUser(updated);
+    recordCustomerAudit('Customer rolled over a retirement plan', {
+      category: 'money',
+      outcome: 'success',
+      severity: 'medium',
+      summary: `${user.fullName} (@${user.username}) rolled ${formatUsdSimple(rollover)} from ${from.name} into ${to.name}.`,
+      details: { from: from.name, to: to.name, amount: rollover },
+    });
+    return sendJson(res, 200, { user: publicUser(updated) });
+  }
+
+  if (pathname === '/api/credit/enroll' && method === 'POST') {
+    const updated = JSON.parse(JSON.stringify(user));
+    const credit = updated.credit || defaultCredit();
+    credit.enrolled = true;
+    credit.enrolledAt = credit.enrolledAt || new Date().toISOString();
+    credit.bureau = credit.bureau || 'Experian';
+    credit.model = credit.model || 'VantageScore® 3.0';
+    updated.credit = credit;
+    updateUser(updated);
+    recordCustomerAudit('Customer enrolled in Chase Credit Journey', {
+      category: 'accounts',
+      outcome: 'success',
+      severity: 'info',
+      summary: `${user.fullName} (@${user.username}) enrolled in Chase Credit Journey®.`,
+      details: {},
     });
     return sendJson(res, 200, { user: publicUser(updated) });
   }

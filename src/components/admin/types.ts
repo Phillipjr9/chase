@@ -238,6 +238,9 @@ export interface SimulatorSettings {
   allowEnrollment: boolean;
   allowCustomerPasswordReset: boolean;
   rootSupportContact?: { email: string; phone: string };
+  /** System-wide support number shown across the app (super admin editable only). */
+  supportPhone?: string;
+  supportTdd?: string;
 }
 
 export class AdminApiError extends Error {

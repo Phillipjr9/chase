@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useSupportContact } from '../hooks/useSupportContact';
 import {
   Search,
   MapPin,
@@ -1136,6 +1137,7 @@ export const MyHomeView: React.FC<{
   onPayLoan: () => void;
   onOpenAccount: () => void;
 }> = ({ user, onPayLoan, onOpenAccount }) => {
+  const { supportPhone } = useSupportContact();
   const mortgage = user.accounts.find((a) => a.type === 'mortgage') || null;
   const home = user.home || defaultHome();
   const loanBalance = mortgage?.balance ?? 0;
@@ -1280,7 +1282,7 @@ export const MyHomeView: React.FC<{
             <p className="text-[13px] font-semibold" style={{ color: INK }}>Chase Home Lending Advisors</p>
             <p className="mt-1 text-[12px]" style={{ color: MUT }}>Questions about refinancing or HELOC options?</p>
             <p className="mt-3 inline-flex items-center gap-2 text-[13px] font-semibold" style={{ color: BLUE }}>
-              <Phone className="w-4 h-4" /> 1-800-848-9116
+              <Phone className="w-4 h-4" /> {supportPhone || 'Contact us online'}
             </p>
           </Panel>
         </aside>

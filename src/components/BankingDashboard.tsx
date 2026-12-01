@@ -27,6 +27,7 @@ import {
   Printer,
 } from 'lucide-react';
 import { ChaseLogo } from './ChaseLogo';
+import { RetirementPlanActions } from './RetirementPlanActions';
 import { Footer } from './Footer';
 import { AutoLoanModal, MortgageCalculatorModal, ScheduleMeetingModal } from './Modals';
 import { StatementModal } from './StatementModal';
@@ -1598,6 +1599,10 @@ export const BankingDashboard: React.FC<Props> = ({
                         </div>
                       ))}
                     </dl>
+                  )}
+
+                  {selected.type === '401k' && (
+                    <RetirementPlanActions user={user} account={selected} onUpdateUser={onUpdateUser} />
                   )}
                 </div>
 

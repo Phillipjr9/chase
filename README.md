@@ -76,6 +76,11 @@ All endpoints are JSON. Authenticated routes require
 | POST | `/api/auth/change-password` | ✓ | Change password (verifies current) |
 | POST | `/api/accounts` | ✓ | Open another account (checking/savings/CD/401(k)/card) |
 | POST | `/api/transfers` | ✓ | Transfer between own accounts |
+| GET | `/api/config` | — | Public system configuration (support phone / TDD) |
+| POST | `/api/retirement/loan` | ✓ | Take a 401(k) plan loan into a deposit account |
+| POST | `/api/retirement/loan/repay` | ✓ | Repay an active plan loan |
+| POST | `/api/retirement/rollover` | ✓ | Roll money between two 401(k) plans |
+| POST | `/api/credit/enroll` | ✓ | Enroll in Chase Credit Journey (records date, never invents a score) |
 | POST | `/api/investments/deposit` | ✓ | Move cash from checking/savings into the brokerage sweep |
 | POST | `/api/investments/trade` | ✓ | Buy or sell a simulated market quote |
 | POST | `/api/payees` | ✓ | Add a bill-pay payee |

@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Printer, Download, X, FileText, Landmark } from 'lucide-react';
 import { jsPDF } from 'jspdf';
+import { useSupportContact } from '../hooks/useSupportContact';
 import type { Account, User } from '../banking/store';
 import { ChaseLogo } from './ChaseLogo';
 
@@ -84,6 +85,7 @@ export const StatementModal: React.FC<StatementModalProps> = ({
   initialTab = 'statement',
   onClose,
 }) => {
+  const { supportPhone, supportTdd } = useSupportContact();
   const accounts = user.accounts || [];
   const [selectedAccountId, setSelectedAccountId] = useState<string>(
     initialAccountId && accounts.some((a) => a.id === initialAccountId)
@@ -260,7 +262,11 @@ export const StatementModal: React.FC<StatementModalProps> = ({
     y += 14;
     doc.setFontSize(8.5);
     doc.setTextColor(100, 116, 139);
-    doc.text('Customer Service: Chase.com  |  1-800-935-9935  |  TDD: 1-800-242-7383', margin, y);
+    doc.text(
+      `Customer Service: Chase.com${supportPhone ? `  |  ${supportPhone}` : ''}${supportTdd ? `  |  TDD: ${supportTdd}` : ''}`,
+      margin,
+      y
+    );
     y += 20;
 
     // Summary Box
@@ -522,7 +528,7 @@ export const StatementModal: React.FC<StatementModalProps> = ({
                 </div>
               )}
               <p className="mt-2 text-[11px] text-slate-500">
-                Customer Service: 1-800-935-9935 · chase.com
+                Customer Service: {supportPhone || 'chase.com'} · chase.com
               </p>
             </div>
           </div>
@@ -648,8 +654,10 @@ export const StatementModal: React.FC<StatementModalProps> = ({
                   </div>
                   <div className="flex flex-wrap gap-x-4 gap-y-1 font-medium text-slate-700">
                     <span>Web site: <strong>Chase.com</strong></span>
-                    <span>Service Center: <strong>1-800-935-9935</strong></span>
-                    <span>TDD: <strong>1-800-242-7383</strong></span>
+                    {supportPhone && (
+                      <span>Service Center: <strong>{supportPhone}</strong></span>
+                    )}
+                    {supportTdd && <span>TDD: <strong>{supportTdd}</strong></span>}
                   </div>
                 </div>
 

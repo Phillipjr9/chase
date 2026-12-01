@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import {
   adoptSessionToken,
+  loadPublicConfig,
   readAdminToken,
   writeAdminToken,
   type AccountType,
@@ -192,6 +193,8 @@ export const AdminPage: React.FC<{
   const [simulatorSettings, setSimulatorSettings] = useState<SimulatorSettings>({
     allowEnrollment: true,
     allowCustomerPasswordReset: true,
+    supportPhone: '',
+    supportTdd: '',
   });
 
   // Active selected customer for deep inspection across all customer tabs
@@ -1500,13 +1503,21 @@ export const AdminPage: React.FC<{
   const handleSaveSettings = async () => {
     setBusy(true);
     try {
+      /* Support numbers are super-admin only — never send them from another admin. */
+      const payload: SimulatorSettings = isSuperAdmin
+        ? simulatorSettings
+        : {
+            allowEnrollment: simulatorSettings.allowEnrollment,
+            allowCustomerPasswordReset: simulatorSettings.allowCustomerPasswordReset,
+          };
       const res = await api<{ settings: SimulatorSettings }>('/api/admin/settings', {
         method: 'PUT',
-        body: JSON.stringify({ settings: simulatorSettings }),
+        body: JSON.stringify({ settings: payload }),
       });
       setSimulatorSettings(res.settings);
       await loadData();
-      notify('success', 'Simulator access guardrails saved.');
+      void loadPublicConfig();
+      notify('success', 'Simulator settings saved.');
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'Could not save settings.');
     } finally {
@@ -2853,6 +2864,7 @@ export const AdminPage: React.FC<{
             settings={simulatorSettings}
             onChangeSettings={setSimulatorSettings}
             onSaveSettings={handleSaveSettings}
+            isSuperAdmin={isSuperAdmin}
             adminAccounts={adminAccounts}
             users={users}
             currentAdminUsername={currentAdminUsername}

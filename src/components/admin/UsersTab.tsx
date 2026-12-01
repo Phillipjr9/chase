@@ -1040,7 +1040,7 @@ export const UsersTab: React.FC<Props> = ({
                           <option value="Your account has been suspended due to unusual activity. Please contact Chase Support.">
                             Suspended — Unusual activity
                           </option>
-                          <option value="Your account is temporarily locked for security verification. Please call 1-800-935-9935.">
+                          <option value="Your account is temporarily locked for security verification. Please call our 24/7 support line.">
                             Locked — Security verification
                           </option>
                           <option value="Your online banking access has been disabled by Chase Security.">

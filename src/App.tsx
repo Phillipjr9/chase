@@ -26,6 +26,7 @@ import {
   resetPassword,
   persistUser,
   seedSampleUserIfNeeded,
+  loadPublicConfig,
   adoptSessionToken,
   readAdminToken,
   writeAdminToken,
@@ -70,6 +71,7 @@ export function App() {
     (async () => {
       try {
         await seedSampleUserIfNeeded();
+        void loadPublicConfig();
         const me = await fetchMe();
         if (active && me && authMutationSeqRef.current === seq) {
           setCurrentUser(me);

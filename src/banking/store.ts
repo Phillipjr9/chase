@@ -15,6 +15,17 @@ export interface Transaction {
 
 export type AccountType = 'checking' | 'savings' | 'credit-card' | 'cd' | '401k' | 'auto-loan' | 'mortgage';
 
+export interface PlanLoan {
+  id: string;
+  amount: number;
+  outstanding: number;
+  apr: number;
+  termMonths: number;
+  monthlyPayment: number;
+  startDate: string;
+  status: 'active' | 'repaid';
+}
+
 export interface Account {
   id: string;
   type: AccountType;
@@ -32,6 +43,12 @@ export interface Account {
   matchPct?: number;
   /** Vested share of employer contributions, as a percentage. */
   vestingPct?: number;
+  /** Annual plan administration fee, as a percentage of the balance. */
+  feePct?: number;
+  /** APR charged on 401(k) plan loans. */
+  loanApr?: number;
+  /** Outstanding and completed 401(k) plan loans. */
+  loans?: PlanLoan[];
   /** Named 401(k) beneficiary. */
   beneficiaryName?: string;
   /** Relationship of the named beneficiary to the account holder. */
@@ -533,6 +550,44 @@ export function defaultPreferences(): UserPreferences {
 export function defaultBudgets(): Record<string, number> {
   /* No invented budget lines: categories come from real spending or user input. */
   return {};
+}
+
+/* --------------------------- System configuration --------------------------- */
+
+export interface PublicConfig {
+  supportPhone: string;
+  supportTdd: string;
+}
+
+let publicConfig: PublicConfig = { supportPhone: '', supportTdd: '' };
+const publicConfigListeners = new Set<() => void>();
+
+export const getPublicConfig = (): PublicConfig => publicConfig;
+
+export function subscribePublicConfig(listener: () => void): () => void {
+  publicConfigListeners.add(listener);
+  return () => {
+    publicConfigListeners.delete(listener);
+  };
+}
+
+function applyPublicConfig(next: Partial<PublicConfig>) {
+  publicConfig = {
+    supportPhone: String(next.supportPhone ?? publicConfig.supportPhone ?? ''),
+    supportTdd: String(next.supportTdd ?? publicConfig.supportTdd ?? ''),
+  };
+  for (const listener of publicConfigListeners) listener();
+}
+
+/** Loads the system-wide support numbers that the super admin maintains. */
+export async function loadPublicConfig(): Promise<PublicConfig> {
+  try {
+    const data = await apiFetch('/api/config', { method: 'GET' });
+    applyPublicConfig({ supportPhone: data?.supportPhone, supportTdd: data?.supportTdd });
+  } catch {
+    /* Configuration stays empty when the API is unreachable; nothing is invented. */
+  }
+  return publicConfig;
 }
 
 /* ------------------------------ API client -------------------------------- */
@@ -1431,6 +1486,53 @@ export async function disputeTransaction(
   transaction.disputedAt = new Date().toISOString();
   persistUser(updated);
   return updated;
+}
+
+export async function takePlanLoan(
+  accountId: string,
+  destinationAccountId: string,
+  amount: number,
+  termMonths: number
+): Promise<User> {
+  if (!(await detectApi())) throw new Error('Plan loans require the server connection.');
+  const data = await apiFetch('/api/retirement/loan', {
+    method: 'POST',
+    body: JSON.stringify({ accountId, destinationAccountId, amount, termMonths }),
+  });
+  return hydrateDefaults(data.user as User);
+}
+
+export async function repayPlanLoan(
+  accountId: string,
+  loanId: string,
+  sourceAccountId: string,
+  amount?: number
+): Promise<User> {
+  if (!(await detectApi())) throw new Error('Plan loan repayments require the server connection.');
+  const data = await apiFetch('/api/retirement/loan/repay', {
+    method: 'POST',
+    body: JSON.stringify({ accountId, loanId, sourceAccountId, amount }),
+  });
+  return hydrateDefaults(data.user as User);
+}
+
+export async function rolloverRetirement(
+  fromAccountId: string,
+  toAccountId: string,
+  amount: number
+): Promise<User> {
+  if (!(await detectApi())) throw new Error('Rollovers require the server connection.');
+  const data = await apiFetch('/api/retirement/rollover', {
+    method: 'POST',
+    body: JSON.stringify({ fromAccountId, toAccountId, amount }),
+  });
+  return hydrateDefaults(data.user as User);
+}
+
+export async function enrollCreditJourney(): Promise<User> {
+  if (!(await detectApi())) throw new Error('Credit Journey enrollment requires the server connection.');
+  const data = await apiFetch('/api/credit/enroll', { method: 'POST' });
+  return hydrateDefaults(data.user as User);
 }
 
 export async function depositToInvestments(accountId: string, amount: number): Promise<User> {

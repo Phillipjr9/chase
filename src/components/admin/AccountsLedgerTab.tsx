@@ -169,6 +169,8 @@ export interface AccountPatchPayload {
   deferralPct?: number | null;
   matchPct?: number | null;
   vestingPct?: number | null;
+  feePct?: number | null;
+  loanApr?: number | null;
   beneficiaryName?: string;
   beneficiaryRelationship?: string;
   routingNumber?: string;
@@ -244,6 +246,8 @@ interface AccountDraft {
   deferralPct: string;
   matchPct: string;
   vestingPct: string;
+  feePct: string;
+  loanApr: string;
   beneficiaryName: string;
   beneficiaryRelationship: string;
   mask: string;
@@ -322,6 +326,8 @@ export const AccountsTab: React.FC<AccountsProps> = ({
             deferralPct: a.deferralPct == null ? '' : String(a.deferralPct),
             matchPct: a.matchPct == null ? '' : String(a.matchPct),
             vestingPct: a.vestingPct == null ? '' : String(a.vestingPct),
+            feePct: a.feePct == null ? '' : String(a.feePct),
+            loanApr: a.loanApr == null ? '' : String(a.loanApr),
             beneficiaryName: a.beneficiaryName || '',
             beneficiaryRelationship: a.beneficiaryRelationship || '',
             mask: a.mask || '0000',
@@ -768,6 +774,8 @@ export const AccountsTab: React.FC<AccountsProps> = ({
               deferralPct: account.deferralPct == null ? '' : String(account.deferralPct),
               matchPct: account.matchPct == null ? '' : String(account.matchPct),
               vestingPct: account.vestingPct == null ? '' : String(account.vestingPct),
+              feePct: account.feePct == null ? '' : String(account.feePct),
+              loanApr: account.loanApr == null ? '' : String(account.loanApr),
               beneficiaryName: account.beneficiaryName || '',
               beneficiaryRelationship: account.beneficiaryRelationship || '',
               mask: account.mask || '0000',
@@ -1122,6 +1130,44 @@ export const AccountsTab: React.FC<AccountsProps> = ({
                       </label>
                       <label className="block">
                         <span className="block text-[10.5px] font-semibold text-gray-500 dark:text-gray-400 mb-1">
+                          Plan Fee (% / yr)
+                        </span>
+                        <TextInput
+                          type="number"
+                          min={0}
+                          max={100}
+                          step="0.05"
+                          placeholder="Not set"
+                          value={draft.feePct}
+                          onChange={(e) =>
+                            setDrafts((prev) => ({
+                              ...prev,
+                              [account.id]: { ...draft, feePct: e.target.value },
+                            }))
+                          }
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="block text-[10.5px] font-semibold text-gray-500 dark:text-gray-400 mb-1">
+                          Loan APR (%)
+                        </span>
+                        <TextInput
+                          type="number"
+                          min={0}
+                          max={50}
+                          step="0.1"
+                          placeholder="Not set"
+                          value={draft.loanApr}
+                          onChange={(e) =>
+                            setDrafts((prev) => ({
+                              ...prev,
+                              [account.id]: { ...draft, loanApr: e.target.value },
+                            }))
+                          }
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="block text-[10.5px] font-semibold text-gray-500 dark:text-gray-400 mb-1">
                           Beneficiary
                         </span>
                         <TextInput
@@ -1408,6 +1454,8 @@ export const AccountsTab: React.FC<AccountsProps> = ({
                                   deferralPct: draft.deferralPct === '' ? null : Number(draft.deferralPct),
                                   matchPct: draft.matchPct === '' ? null : Number(draft.matchPct),
                                   vestingPct: draft.vestingPct === '' ? null : Number(draft.vestingPct),
+                                  feePct: draft.feePct === '' ? null : Number(draft.feePct),
+                                  loanApr: draft.loanApr === '' ? null : Number(draft.loanApr),
                                   beneficiaryName: draft.beneficiaryName,
                                   beneficiaryRelationship: draft.beneficiaryRelationship,
                                 }
