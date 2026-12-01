@@ -20,6 +20,7 @@ import {
   RefreshCw,
   Search,
   ShieldCheck,
+  Sparkles,
   UserPlus,
   X,
 } from 'lucide-react';
@@ -158,6 +159,9 @@ export const AdminPage: React.FC<{
   const [alertsOpen, setAlertsOpen] = useState(false);
   const [alertsRead, setAlertsRead] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
+
+  // Bumped to scroll the Customers tab straight to the Ledger History Generator
+  const [historyFocusSignal, setHistoryFocusSignal] = useState(0);
 
   // Quick Global Balance Adjustment modal (accessible from sub-bar on any tab)
   const [quickAdjustOpen, setQuickAdjustOpen] = useState(false);
@@ -2600,6 +2604,22 @@ export const AdminPage: React.FC<{
               </button>
             )}
 
+            {!isReadOnly && selectedUser && permissions.generateActivity && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setTab('users');
+                  setHistoryFocusSignal((n) => n + 1);
+                }}
+                title="Generate realistic ledger history for this customer"
+                className="inline-flex items-center gap-1.5 rounded-[4px] border border-[#D0D5DD] bg-white hover:bg-gray-50 px-2.5 py-1.5 text-[12px] font-medium text-[#344054] cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                Generate history
+              </button>
+            )}
+
             {!isReadOnly && selectedUser && (
               <button
                 type="button"
@@ -2671,6 +2691,9 @@ export const AdminPage: React.FC<{
             onNavigate={setTab}
             onSelectUser={(id, nextTab) => void selectUserAndMaybeGo(id, nextTab)}
             onImpersonateById={(id, name) => void impersonateById(id, name)}
+            onOpenHistoryGenerator={(id) => {
+              void selectUserAndMaybeGo(id, 'users').then(() => setHistoryFocusSignal((n) => n + 1));
+            }}
           />
         )}
 
@@ -2693,6 +2716,7 @@ export const AdminPage: React.FC<{
             onAssignOwner={handleAssignOwner}
             canCreateUsers={permissions.createUsers}
             canGenerateActivity={permissions.generateActivity}
+            focusGeneratorSignal={historyFocusSignal}
             capabilities={capabilities}
             onCreateUser={handleCreateUser}
             onBulkUsers={handleBulkUsers}

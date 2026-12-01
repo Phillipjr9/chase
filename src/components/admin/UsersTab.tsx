@@ -1,7 +1,7 @@
 /* -------------------------------------------------------------------------- */
 /* Admin Console — Users Directory, Activity Generator & Full Profile Studio  */
 /* -------------------------------------------------------------------------- */
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Code2,
@@ -53,6 +53,8 @@ interface Props {
   isReadOnly: boolean;
   canCreateUsers: boolean;
   canGenerateActivity: boolean;
+  /** Bumped by the console shell to scroll the Ledger History Generator into view. */
+  focusGeneratorSignal?: number;
   capabilities: AdminCapabilities;
   isSuperAdmin: boolean;
   isLinkedAdmin: boolean;
@@ -102,6 +104,7 @@ export const UsersTab: React.FC<Props> = ({
   isReadOnly,
   canCreateUsers,
   canGenerateActivity,
+  focusGeneratorSignal = 0,
   capabilities,
   isSuperAdmin,
   isLinkedAdmin,
@@ -167,6 +170,22 @@ export const UsersTab: React.FC<Props> = ({
 
   const canManageAccess = isSuperAdmin || (!isReadOnly && capabilities.manageCustomerAccess);
   const canImpersonate = isSuperAdmin || (!isReadOnly && capabilities.impersonateUsers);
+  const canGenerateHistory = canGenerateActivity && !isReadOnly;
+
+  // The generator lives in the right-hand studio column; keep a ref so the shell
+  // (and the summary card) can jump straight to it instead of hunting for it.
+  const generatorRef = useRef<HTMLDivElement | null>(null);
+  const scrollToGenerator = () =>
+    generatorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+
+  const handledFocusSignal = useRef(0);
+  useEffect(() => {
+    if (!focusGeneratorSignal || focusGeneratorSignal === handledFocusSignal.current) return;
+    handledFocusSignal.current = focusGeneratorSignal;
+    // Wait a frame so the customer studio has mounted before scrolling.
+    const frame = requestAnimationFrame(() => scrollToGenerator());
+    return () => cancelAnimationFrame(frame);
+  }, [focusGeneratorSignal]);
 
   const staffById = useMemo(() => {
     const map = new Map<string, AdminAccountRow>();
@@ -299,7 +318,7 @@ export const UsersTab: React.FC<Props> = ({
                 Test Customers ({filtered.length})
               </h3>
               <p className="text-[12px] text-gray-500 dark:text-gray-400">
-                Select any profile to manage accounts, ledger, or preview banking
+                Select any profile to generate ledger history, manage accounts, or preview banking
               </p>
             </div>
             <div className="flex items-center gap-1.5">
@@ -588,6 +607,18 @@ export const UsersTab: React.FC<Props> = ({
                         Revoke Admin Access
                       </Btn>
                     )}
+                    {canGenerateHistory && (
+                      <Btn
+                        variant="secondary"
+                        size="sm"
+                        disabled={busy}
+                        onClick={scrollToGenerator}
+                        title="Jump to the Ledger History Generator for this customer"
+                      >
+                        <Sparkles className="w-3.5 h-3.5" />
+                        Generate history
+                      </Btn>
+                    )}
                     {canImpersonate && (
                       <Btn variant="primary" size="sm" disabled={busy} onClick={onImpersonate}>
                         <Eye className="w-4 h-4" />
@@ -719,6 +750,7 @@ export const UsersTab: React.FC<Props> = ({
             </Card>
 
             {/* Simulated Activity History Generator */}
+            <div ref={generatorRef} id="ledger-history-generator" className="scroll-mt-24">
             <Card className="p-5">
               <CardHeader
                 title="Ledger History Generator"
@@ -810,7 +842,14 @@ export const UsersTab: React.FC<Props> = ({
                   Generate
                 </Btn>
               </div>
+              {!canGenerateActivity && (
+                <p className="mt-3 text-[12px] text-amber-700 dark:text-amber-400">
+                  Your administrator role does not include activity generation. Ask the super administrator to enable it in
+                  Settings &amp; backup → Staff directory.
+                </p>
+              )}
             </Card>
+            </div>
 
             {/* Profile Editor + Full JSON Record Studio */}
             <Card className="p-5">
