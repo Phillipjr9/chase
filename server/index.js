@@ -7,7 +7,7 @@
 /*                                                                           */
 /* API summary:                                                                */
 /*   GET  /api/health                    liveness probe                        */
-/*   POST /api/seed                      seed sample Chase user (idempotent)   */
+/*   POST /api/seed                      deprecated (sample seeding disabled)  */
 /*   POST /api/auth/register             enroll + open first account           */
 /*   POST /api/auth/login                sign in (returns session token)       */
 /*   POST /api/auth/logout               invalidate token                      */

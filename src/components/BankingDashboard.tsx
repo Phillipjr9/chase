@@ -202,6 +202,10 @@ const accountIcon = (t: Account['type']) => (
   <ChaseIcon name={iconForAccountType(t)} size={22} />
 );
 
+/* Only ever display identifiers that were actually entered for the account. */
+const realRoutingNumber = (a: Account) => (a.routingNumber || '').trim();
+const realAccountNumber = (a: Account) => (a.accountNumber || '').trim();
+
 /* Real Chase card artwork (Chase Debit, Sapphire, Freedom, Ink) */
 const CardArt: React.FC<{ account: Account; className: string }> = ({ account, className }) => (
   <span className={`relative inline-flex items-center justify-center shrink-0 ${className}`}>
@@ -1525,9 +1529,12 @@ export const BankingDashboard: React.FC<Props> = ({
                       {(selected.type === '401k'
                         ? [
                             { k: 'Retirement balance', v: fmtMoney(selected.balance) },
-                            { k: 'Plan sponsor', v: selected.employer?.trim() || 'J.P. Morgan Retirement Plan Services' },
-                            { k: 'Estimated annual return', v: `${selected.apr ?? 7}%` },
-                            { k: 'Vesting', v: '100% vested' },
+                            ...(selected.employer?.trim()
+                              ? [{ k: 'Plan sponsor', v: selected.employer.trim() }]
+                              : []),
+                            ...(selected.apr == null
+                              ? []
+                              : [{ k: 'Rate of return', v: `${selected.apr}%` }]),
                           ]
                         : isLoan(selected)
                         ? [
@@ -1540,7 +1547,10 @@ export const BankingDashboard: React.FC<Props> = ({
                             { k: 'Statement balance', v: fmtMoney(selected.balance) },
                             { k: 'Minimum payment due', v: fmtMoney(Math.max(0, Math.min(selected.balance, Math.max(35, selected.balance * 0.02)))) },
                             { k: 'Payment due date', v: fmtDueDate(nextDueDate(user.home?.dueDay ?? 1)) },
-                            { k: selected.type === 'credit-card' ? 'Purchase APR' : 'APY', v: `${selected.apr ?? 0.01}%` },
+                            {
+                              k: selected.type === 'credit-card' ? 'Purchase APR' : 'APY',
+                              v: selected.apr == null ? 'Not set' : `${selected.apr}%`,
+                            },
                           ]
                       ).map((r) => (
                         <div key={r.k}>
@@ -1765,31 +1775,51 @@ export const BankingDashboard: React.FC<Props> = ({
                           <div className="flex justify-between items-center gap-2 border-b border-[#EFF0F1] pb-2">
                             <dt style={{ color: MUTED }}>Routing number</dt>
                             <dd className="flex items-center gap-1.5 font-mono" style={{ color: INK }}>
-                              <span>{showAcctNums ? (selected.routingNumber || '021000021') : `•••••${(selected.routingNumber || '021000021').slice(-4)}`}</span>
-                              <button
-                                type="button"
-                                onClick={() => copyDetail('routing', selected.routingNumber || '021000021')}
-                                className="p-0.5 rounded hover:bg-[#F2F6FB] cursor-pointer"
-                                style={{ color: BTN_BLUE }}
-                                title="Copy routing number"
-                              >
-                                {copiedDetail === 'routing' ? <Check className="w-3.5 h-3.5 text-[#0F7B45]" /> : <Copy className="w-3.5 h-3.5" />}
-                              </button>
+                              {realRoutingNumber(selected) ? (
+                                <>
+                                  <span>
+                                    {showAcctNums
+                                      ? realRoutingNumber(selected)
+                                      : `•••••${realRoutingNumber(selected).slice(-4)}`}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => copyDetail('routing', realRoutingNumber(selected))}
+                                    className="p-0.5 rounded hover:bg-[#F2F6FB] cursor-pointer"
+                                    style={{ color: BTN_BLUE }}
+                                    title="Copy routing number"
+                                  >
+                                    {copiedDetail === 'routing' ? <Check className="w-3.5 h-3.5 text-[#0F7B45]" /> : <Copy className="w-3.5 h-3.5" />}
+                                  </button>
+                                </>
+                              ) : (
+                                <span style={{ color: MUTED }}>Not available</span>
+                              )}
                             </dd>
                           </div>
                           <div className="flex justify-between items-center gap-2 border-b border-[#EFF0F1] pb-2">
                             <dt style={{ color: MUTED }}>Account number</dt>
                             <dd className="flex items-center gap-1.5 font-mono" style={{ color: INK }}>
-                              <span>{showAcctNums ? (selected.accountNumber || `000000${selected.mask || '0000'}`) : `••••••${(selected.accountNumber || selected.mask || '0000').slice(-4)}`}</span>
-                              <button
-                                type="button"
-                                onClick={() => copyDetail('account', selected.accountNumber || `000000${selected.mask || '0000'}`)}
-                                className="p-0.5 rounded hover:bg-[#F2F6FB] cursor-pointer"
-                                style={{ color: BTN_BLUE }}
-                                title="Copy account number"
-                              >
-                                {copiedDetail === 'account' ? <Check className="w-3.5 h-3.5 text-[#0F7B45]" /> : <Copy className="w-3.5 h-3.5" />}
-                              </button>
+                              {realAccountNumber(selected) ? (
+                                <>
+                                  <span>
+                                    {showAcctNums
+                                      ? realAccountNumber(selected)
+                                      : `••••••${realAccountNumber(selected).slice(-4)}`}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => copyDetail('account', realAccountNumber(selected))}
+                                    className="p-0.5 rounded hover:bg-[#F2F6FB] cursor-pointer"
+                                    style={{ color: BTN_BLUE }}
+                                    title="Copy account number"
+                                  >
+                                    {copiedDetail === 'account' ? <Check className="w-3.5 h-3.5 text-[#0F7B45]" /> : <Copy className="w-3.5 h-3.5" />}
+                                  </button>
+                                </>
+                              ) : (
+                                <span style={{ color: MUTED }}>Not available</span>
+                              )}
                             </dd>
                           </div>
                         </>
@@ -2074,8 +2104,8 @@ export const BankingDashboard: React.FC<Props> = ({
             <div className="mt-4 border rounded-[6px] p-4 bg-[#FAFBFC] space-y-2 text-[13px]" style={{ borderColor: LINE }}>
               <div className="flex justify-between"><span style={{ color: MUTED }}>Account holder</span><span className="font-semibold" style={{ color: INK }}>{user.fullName}</span></div>
               <div className="flex justify-between"><span style={{ color: MUTED }}>Account</span><span className="font-semibold" style={{ color: INK }}>{selected.name}</span></div>
-              <div className="flex justify-between"><span style={{ color: MUTED }}>Routing number</span><span className="font-mono font-semibold" style={{ color: INK }}>{selected.routingNumber || '021000021'}</span></div>
-              <div className="flex justify-between"><span style={{ color: MUTED }}>Account number</span><span className="font-mono font-semibold" style={{ color: INK }}>{selected.accountNumber || `000000${selected.mask || '0000'}`}</span></div>
+              <div className="flex justify-between"><span style={{ color: MUTED }}>Routing number</span><span className="font-mono font-semibold" style={{ color: INK }}>{realRoutingNumber(selected) || 'Not available'}</span></div>
+              <div className="flex justify-between"><span style={{ color: MUTED }}>Account number</span><span className="font-mono font-semibold" style={{ color: INK }}>{realAccountNumber(selected) || 'Not available'}</span></div>
             </div>
             <div className="mt-5 flex justify-end gap-2 print:hidden">
               <OutlineBtn onClick={() => window.print()}>Print / Save PDF</OutlineBtn>

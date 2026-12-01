@@ -230,12 +230,12 @@ export const AccountsTab: React.FC<AccountsProps> = ({
   const [newType, setNewType] = useState<AccountType>('checking');
   const [newName, setNewName] = useState(ACCOUNT_NAME_PRESETS.checking[0]);
   const [useCustomName, setUseCustomName] = useState(false);
-  const [newBalance, setNewBalance] = useState('2500');
+  const [newBalance, setNewBalance] = useState('');
   const [newLimit, setNewLimit] = useState('');
   const [newOpenedDate, setNewOpenedDate] = useState(inputDate(0));
   const [newRoutingNumber, setNewRoutingNumber] = useState('');
   const [newAccountNumber, setNewAccountNumber] = useState('');
-  const [newEmployer, setNewEmployer] = useState(EMPLOYER_PRESETS[0]);
+  const [newEmployer, setNewEmployer] = useState('');
   const [useCustomEmployer, setUseCustomEmployer] = useState(false);
   const [selectedAccountIds, setSelectedAccountIds] = useState<string[]>([]);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
@@ -267,8 +267,8 @@ export const AccountsTab: React.FC<AccountsProps> = ({
             nickname: a.nickname || '',
             employer: a.employer || '',
             mask: a.mask || '0000',
-            routingNumber: a.routingNumber || '021000021',
-            accountNumber: a.accountNumber || `000000${a.mask || '0000'}`,
+            routingNumber: a.routingNumber || '',
+            accountNumber: a.accountNumber || '',
             balance: String(a.balance),
             creditLimit: a.creditLimit == null ? '' : String(a.creditLimit),
             statementBalance: a.statementBalance == null ? '' : String(a.statementBalance),
@@ -306,7 +306,7 @@ export const AccountsTab: React.FC<AccountsProps> = ({
       setNewOpenedDate(inputDate(0));
       setNewRoutingNumber('');
       setNewAccountNumber('');
-      setNewEmployer(EMPLOYER_PRESETS[0]);
+      setNewEmployer('');
       setUseCustomEmployer(false);
     }
   };
@@ -501,6 +501,7 @@ export const AccountsTab: React.FC<AccountsProps> = ({
                   }}
                   className="w-full"
                 >
+                  <option value="">Select employer (optional)</option>
                   {EMPLOYER_PRESETS.map((employer) => (
                     <option key={employer} value={employer}>
                       {employer}
@@ -1174,8 +1175,12 @@ export const AccountsTab: React.FC<AccountsProps> = ({
                             nickname: draft.nickname,
                             ...(account.type === '401k' ? { employer: draft.employer } : {}),
                             mask: draft.mask.length === 4 ? draft.mask : account.mask,
-                            routingNumber: draft.routingNumber.trim() || account.routingNumber || '021000021',
-                            accountNumber: draft.accountNumber.trim() || account.accountNumber || `000000${account.mask}`,
+                            ...(draft.routingNumber.trim()
+                              ? { routingNumber: draft.routingNumber.trim() }
+                              : {}),
+                            ...(draft.accountNumber.trim()
+                              ? { accountNumber: draft.accountNumber.trim() }
+                              : {}),
                             balance: Number(draft.balance),
                             creditLimit:
                               draft.creditLimit === '' ? null : Number(draft.creditLimit),
