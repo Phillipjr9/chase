@@ -226,6 +226,8 @@ export const iconForAccountType = (type: string): IconName => {
       return 'piggy';
     case 'cd':
       return 'chartLine';
+    case '401k':
+      return 'briefcase';
     case 'auto-loan':
       return 'car';
     case 'mortgage':

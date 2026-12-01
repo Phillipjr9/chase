@@ -74,7 +74,7 @@ All endpoints are JSON. Authenticated routes require
 | GET | `/api/auth/me` | ✓ | Current user profile + accounts |
 | GET | `/api/auth/check-username?username=` | — | Username availability |
 | POST | `/api/auth/change-password` | ✓ | Change password (verifies current) |
-| POST | `/api/accounts` | ✓ | Open another account (checking/savings/CD/card) |
+| POST | `/api/accounts` | ✓ | Open another account (checking/savings/CD/401(k)/card) |
 | POST | `/api/transfers` | ✓ | Transfer between own accounts |
 | POST | `/api/payees` | ✓ | Add a bill-pay payee |
 | POST | `/api/billpay` | ✓ | Pay a bill from a deposit account |
@@ -148,7 +148,7 @@ Sign in at `/admin` with the configured `CHASE_ADMIN_USERNAME` / `CHASE_ADMIN_PA
 | --- | --- |
 | **Executive Overview** | KPI cards with sparklines; `7d` / `30d` / `12w` Cashflow Velocity SVG area chart; Credit Utilization radial gauge; Account Portfolio Mix donut chart; Top Spending Categories bar chart; Date-Range Ledger Activity Report + 6-month volume breakdown + CSV export; Customer Households table; Open Card Disputes queue; Audit Trail |
 | **Users & Simulator** | Searchable customer directory, bulk suspend/reactivate/confirmed-delete, `+ New Customer` modal, CSV export, customer inspector with **Preview as Customer** (with one-click `Return to Admin` banner), session revocation, password reset, **Activity History Generator** (`daily`/`weekly`/`monthly`/`yearly`, any start date through present day, randomised, no 2,500-event cap), quick profile/credit score editor, and **Raw JSON Record Studio** |
-| **Accounts Portfolio** | Customer liquidity/credit/loan KPIs, open new Checking/Savings/CD/Credit Card/Auto Loan/Mortgage accounts, bulk lock/unlock/confirmed-delete, and inline balance/credit-limit/autopay/lock editors |
+| **Accounts Portfolio** | Customer liquidity/retirement/credit/loan KPIs, open new Checking/Savings/CD/401(k)/Credit Card/Auto Loan/Mortgage accounts, bulk lock/unlock/confirmed-delete, and inline balance/credit-limit/autopay/lock editors |
 | **Ledger Activity** | Balance-reconciled ledger entry poster, global or per-customer search/status/type/date-range explorer, CSV export, edit modal (adjusts balance by delta), and delete & reverse modal |
 | **Payments & Disputes** | Simulated internal transfers, bill-pay payees CRUD, recurring/one-time scheduled instructions (pause/resume/edit/cancel/delete), card dispute filing, status updates, and one-click **Issue Refund** (posts card credit & resolves dispute) |
 | **Admin Audit Log** | Searchable 5,000-entry compliance log with structured detail badges and CSV export |

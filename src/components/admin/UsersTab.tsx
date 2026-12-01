@@ -252,20 +252,22 @@ export const UsersTab: React.FC<Props> = ({
   const paged = filtered.slice((page - 1) * pageSize, page * pageSize);
 
   const selectedTotals = useMemo(() => {
-    if (!selectedUser) return { deposits: 0, cards: 0, loans: 0, txCount: 0, points: 0 };
+    if (!selectedUser) return { deposits: 0, cards: 0, loans: 0, retirement: 0, txCount: 0, points: 0 };
     let deposits = 0;
     let cards = 0;
     let loans = 0;
+    let retirement = 0;
     let txCount = 0;
     let points = 0;
     for (const a of selectedUser.accounts || []) {
       txCount += (a.transactions || []).length;
       points += Number(a.rewardsPoints || 0);
       if (['checking', 'savings', 'cd'].includes(a.type)) deposits += Number(a.balance || 0);
+      else if (a.type === '401k') retirement += Number(a.balance || 0);
       else if (a.type === 'credit-card') cards += Number(a.balance || 0);
       else loans += Number(a.balance || 0);
     }
-    return { deposits, cards, loans, txCount, points };
+    return { deposits, cards, loans, retirement, txCount, points };
   }, [selectedUser]);
 
   const handleCreateSubmit = async (e: React.FormEvent) => {
@@ -546,6 +548,7 @@ export const UsersTab: React.FC<Props> = ({
                       </p>
                       <p className="text-[11px] text-gray-500 dark:text-gray-400 tabular-nums">
                         {u.accountCount} accts · Card {fmtMoneyFull(u.cardBalance)}
+                        {(u.retirementBalance ?? 0) > 0 ? ` · 401(k) ${fmtMoneyFull(u.retirementBalance)}` : ''}
                       </p>
                     </div>
                   </button>
@@ -725,7 +728,7 @@ export const UsersTab: React.FC<Props> = ({
               )}
 
               {/* Portfolio mini-metrics */}
-              <div className="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="mt-4 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
                 <button
                   type="button"
                   onClick={() => onNavigate('accounts')}
@@ -762,6 +765,21 @@ export const UsersTab: React.FC<Props> = ({
                     {selectedTotals.txCount.toLocaleString()}
                   </p>
                   <p className="text-[11px] text-[#0060F0] mt-0.5">Open ledger →</p>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('accounts')}
+                  className="text-left rounded-xl border border-gray-200 dark:border-gray-800 p-3 hover:border-[#0060F0] transition-colors cursor-pointer"
+                >
+                  <p className="text-[11px] text-gray-500 dark:text-gray-400">401(k) Retirement</p>
+                  <p className="mt-0.5 text-[15px] font-bold text-gray-900 dark:text-white tabular-nums">
+                    {fmtMoneyFull(selectedTotals.retirement)}
+                  </p>
+                  <p className="text-[11px] text-[#0060F0] mt-0.5">
+                    {(selectedUser.accounts || []).filter((a) => a.type === '401k').length} plan{(
+                      (selectedUser.accounts || []).filter((a) => a.type === '401k').length === 1 ? '' : 's'
+                    )} →
+                  </p>
                 </button>
                 <button
                   type="button"

@@ -1948,6 +1948,7 @@ async function handleApi(req, res, url) {
         'credit-card': 'Credit Cards',
         'auto-loan': 'Auto Loans',
         mortgage: 'Mortgages',
+        '401k': '401(k) Retirement',
       };
       const mixMap = new Map();
       for (const a of accounts) {
@@ -1990,6 +1991,7 @@ async function handleApi(req, res, url) {
           suspendedUsers: users.filter((u) => u.status === 'suspended').length,
           accounts: accounts.length,
           deposits: round2(accounts.filter((a) => DEPOSIT_TYPES.has(a.type)).reduce((n, a) => n + Number(a.balance || 0), 0)),
+          retirementBalances: round2(accounts.filter((a) => a.type === '401k').reduce((n, a) => n + Number(a.balance || 0), 0)),
           cardBalances: round2(accounts.filter((a) => a.type === 'credit-card').reduce((n, a) => n + Number(a.balance || 0), 0)),
           loanBalances: round2(accounts.filter((a) => ['auto-loan', 'mortgage'].includes(a.type)).reduce((n, a) => n + Number(a.balance || 0), 0)),
           scheduledPayments: users.reduce((n, u) => n + (u.scheduledPayments || []).filter((s) => s.status === 'scheduled' || s.status === 'paused').length, 0),
@@ -2087,6 +2089,7 @@ async function handleApi(req, res, url) {
           accountCount: accounts.length,
           transactionCount: accounts.reduce((n, a) => n + (a.transactions || []).length, 0),
           depositBalance: round2(accounts.filter((a) => DEPOSIT_TYPES.has(a.type)).reduce((n, a) => n + Number(a.balance || 0), 0)),
+          retirementBalance: round2(accounts.filter((a) => a.type === '401k').reduce((n, a) => n + Number(a.balance || 0), 0)),
           cardBalance: round2(accounts.filter((a) => a.type === 'credit-card').reduce((n, a) => n + Number(a.balance || 0), 0)),
           loanBalance: round2(accounts.filter((a) => ['auto-loan', 'mortgage'].includes(a.type)).reduce((n, a) => n + Number(a.balance || 0), 0)),
         };
@@ -2518,7 +2521,7 @@ async function handleApi(req, res, url) {
         seenUsers.add(username);
         userIdSet.add(user.id);
         userById.set(user.id, user);
-        return user.accounts.every((account) => account && typeof account.id === 'string' && ['checking', 'savings', 'credit-card', 'cd', 'auto-loan', 'mortgage'].includes(account.type) && Number.isFinite(Number(account.balance)) && Array.isArray(account.transactions || []));
+        return user.accounts.every((account) => account && typeof account.id === 'string' && ['checking', 'savings', 'credit-card', 'cd', '401k', 'auto-loan', 'mortgage'].includes(account.type) && Number.isFinite(Number(account.balance)) && Array.isArray(account.transactions || []));
       });
       if (!validUsers) return sendJson(res, 400, { error: 'Backup contains invalid, duplicate, or incomplete user records.' });
 
@@ -2780,7 +2783,7 @@ async function handleApi(req, res, url) {
       if (!accountId && method === 'POST') {
         const body = await readBody(req);
         const type = String(body.type || '');
-        const allowed = new Set(['checking', 'savings', 'credit-card', 'cd', 'auto-loan', 'mortgage']);
+        const allowed = new Set(['checking', 'savings', 'credit-card', 'cd', '401k', 'auto-loan', 'mortgage']);
         const name = cleanText(body.name, 80);
         const balance = Number(body.balance);
         const creditLimit = body.creditLimit === '' || body.creditLimit == null ? undefined : Number(body.creditLimit);
@@ -3556,6 +3559,7 @@ async function handleApi(req, res, url) {
         const checkingAccounts = selectedAccounts.filter((a) => a.type === 'checking');
         const savingsAccounts = selectedAccounts.filter((a) => a.type === 'savings');
         const creditCards = selectedAccounts.filter((a) => a.type === 'credit-card');
+        const retirementAccounts = selectedAccounts.filter((a) => a.type === '401k');
         const purchases = [
           { merchant: 'Whole Foods Market', category: 'Groceries', min: 18, max: 185 },
           { merchant: 'Local Market', category: 'Groceries', min: 12, max: 92 },
@@ -3638,6 +3642,58 @@ async function handleApi(req, res, url) {
           });
           transactionCount += 1;
         };
+        // 401(k) payroll deferral + employer match. When a checking account is in
+        // scope the money moves out of it; otherwise the contribution is credited
+        // straight to the plan so account-scoped 401(k) runs still produce history.
+        const postRetirementContribution = (plan, checking, grossAmount, date) => {
+          let deferral;
+          if (grossAmount) {
+            const deferralRate = randomize ? 0.03 + Math.random() * 0.07 : 0.05;
+            deferral = roundAmount(Math.max(60, grossAmount * deferralRate));
+          } else {
+            // No payroll deposit in scope: accrue a cadence-scaled share of a
+            // realistic annual contribution so daily backfills stay believable.
+            const annualTarget = randomize ? amountBetween(7000, 20000) : 12000;
+            const basis = cadence === 'daily' ? 1 / 365 : cadence === 'weekly' ? 7 / 365 : cadence === 'monthly' ? 1 / 12 : 1;
+            const spread = randomize ? 0.6 + Math.random() * 0.8 : 1;
+            deferral = roundAmount((annualTarget * basis * spread) / Math.max(1, perPeriod));
+            if (deferral < 1) return false;
+          }
+          if (checking) {
+            const available = Math.max(0, Number(checking.balance || 0));
+            if (available < 25) return false;
+            deferral = Math.min(deferral, roundAmount(available * 0.5));
+            if (deferral < 1) return false;
+            checking.balance = roundAmount(Number(checking.balance || 0) - deferral);
+            addTransaction(checking, '401(k) employee deferral · payroll', -deferral, 'Retirement', date);
+          }
+          plan.balance = roundAmount(Number(plan.balance || 0) + deferral);
+          addTransaction(plan, 'Employee 401(k) contribution · payroll', deferral, 'Retirement', date);
+          const matchRate = randomize ? 0.3 + Math.random() * 0.4 : 0.5;
+          const match = roundAmount(deferral * matchRate);
+          if (match >= 1) {
+            plan.balance = roundAmount(Number(plan.balance || 0) + match);
+            addTransaction(plan, 'Employer 401(k) match', match, 'Retirement', date);
+          }
+          return true;
+        };
+        // Market movement on retirement balances (occasionally negative), scaled to
+        // the selected cadence so long backfills accrue realistically.
+        const postRetirementGrowth = (plans, date) => {
+          const plan = randomize ? pick(plans) : plans[0];
+          const balance = Number(plan.balance || 0);
+          if (balance <= 0) return false;
+          const apr = Number(plan.apr);
+          const annualRate = Number.isFinite(apr) && apr > 0 ? apr / 100 : 0.07;
+          const basis = cadence === 'daily' ? 1 / 365 : cadence === 'weekly' ? 7 / 365 : cadence === 'monthly' ? 1 / 12 : 1;
+          const volatility = randomize ? 0.5 + Math.random() * 1.5 : 1;
+          const direction = randomize && Math.random() < 0.22 ? -1 : 1;
+          const gain = roundAmount(balance * annualRate * basis * volatility * direction);
+          if (Math.abs(gain) < 0.01) return false;
+          plan.balance = roundAmount(balance + gain);
+          addTransaction(plan, gain >= 0 ? 'Market gain · 401(k)' : 'Market loss · 401(k)', gain, 'Retirement', date);
+          return true;
+        };
 
         for (const period of periods) {
           for (let slot = 0; slot < perPeriod; slot += 1) {
@@ -3658,6 +3714,25 @@ async function handleApi(req, res, url) {
             const eligibleYieldAccount = eligibleYieldAccounts.length ? (randomize ? pick(eligibleYieldAccounts) : eligibleYieldAccounts[0]) : null;
             const eligibleLoans = selectedAccounts.filter((account) => ['mortgage', 'auto-loan'].includes(account.type) && isOpenOnDate(account, date) && Number(account.balance || 0) > 0);
             const eligibleLoan = eligibleLoans.length ? (randomize ? pick(eligibleLoans) : eligibleLoans[0]) : null;
+            const eligibleRetirements = retirementAccounts.filter((account) => isOpenOnDate(account, date));
+            const eligibleRetirement = eligibleRetirements.length
+              ? (randomize ? pick(eligibleRetirements) : eligibleRetirements[eventIndex % eligibleRetirements.length])
+              : null;
+
+            // Retirement plan activity rides alongside the normal bank events:
+            // payroll deferrals on most events, market movement at a cadence-scaled rate.
+            if (eligibleRetirement && Math.random() < (randomize ? 0.6 : 0.75)) {
+              postRetirementContribution(
+                eligibleRetirement,
+                eligibleChecking,
+                eligibleChecking ? amountBetween(900, 3200) : null,
+                date
+              );
+            }
+            if (eligibleRetirements.length) {
+              const growthChance = cadence === 'daily' ? 0.08 : cadence === 'weekly' ? 0.4 : 1;
+              if (Math.random() < growthChance) postRetirementGrowth(eligibleRetirements, date);
+            }
 
             if (roll < threshold(0.36) && eligibleCards.length) {
               const card = pick(eligibleCards);
@@ -3758,6 +3833,13 @@ async function handleApi(req, res, url) {
               const amount = Math.min(Number(eligibleLoan.monthlyPayment || 250), Number(eligibleLoan.balance || 0));
               eligibleLoan.balance = roundAmount(Number(eligibleLoan.balance || 0) - amount);
               addTransaction(eligibleLoan, 'Simulated principal payment', -amount, 'Loan payment', date);
+              continue;
+            }
+
+            if (eligibleRetirement && transactionCount === eventRowStartCount) {
+              // Nothing else could be posted this period (e.g. the run is scoped to
+              // the 401(k) alone): credit a payroll deferral so history still lands.
+              postRetirementContribution(eligibleRetirement, null, null, date);
             }
           }
         }
@@ -3771,6 +3853,7 @@ async function handleApi(req, res, url) {
         recordAdminAudit('Generated simulator transaction history', {
           userId: target.id, username: target.username, accountId: requestedAccountId, startDate: body.startDate, endDate: body.endDate,
           cadence, periods: periods.length, eventsRequested: eventIndex, eventsGenerated, transactionsAdded: transactionCount,
+          includesRetirement: retirementAccounts.length > 0,
         });
         return sendJson(res, 200, { user: publicUser(updated), eventsGenerated, transactionsAdded: transactionCount });
       }
@@ -3806,7 +3889,7 @@ async function handleApi(req, res, url) {
           return sendJson(res, 400, { error: 'Choose a unique username that is not reserved for the administrator.' });
         }
         const accounts = patch.accounts ?? target.accounts;
-        if (!Array.isArray(accounts) || accounts.some((a) => !a || typeof a.id !== 'string' || !['checking', 'savings', 'credit-card', 'cd', 'auto-loan', 'mortgage'].includes(a.type) || !isFiniteMoney(a.balance))) {
+        if (!Array.isArray(accounts) || accounts.some((a) => !a || typeof a.id !== 'string' || !['checking', 'savings', 'credit-card', 'cd', '401k', 'auto-loan', 'mortgage'].includes(a.type) || !isFiniteMoney(a.balance))) {
           return sendJson(res, 400, { error: 'Each account needs an ID, valid account type, and a finite simulated balance.' });
         }
         if (!isSuperAdmin) {

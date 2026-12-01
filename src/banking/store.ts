@@ -13,7 +13,7 @@ export interface Transaction {
   disputedAt?: string;
 }
 
-export type AccountType = 'checking' | 'savings' | 'credit-card' | 'cd' | 'auto-loan' | 'mortgage';
+export type AccountType = 'checking' | 'savings' | 'credit-card' | 'cd' | '401k' | 'auto-loan' | 'mortgage';
 
 export interface Account {
   id: string;

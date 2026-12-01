@@ -191,7 +191,9 @@ const balanceLabel = (a: Account) =>
     ? 'Current balance'
     : a.type === 'auto-loan' || a.type === 'mortgage'
       ? 'Remaining loan balance'
-      : 'Available balance';
+      : a.type === '401k'
+        ? 'Retirement balance'
+        : 'Available balance';
 
 export const isLoan = (a: Account) => a.type === 'auto-loan' || a.type === 'mortgage';
 
@@ -352,6 +354,7 @@ export const BankingDashboard: React.FC<Props> = ({
 
   const visibleAccounts = user.accounts.filter((a) => !a.hidden);
   const deposits = visibleAccounts.filter((a) => ['checking', 'savings', 'cd'].includes(a.type));
+  const retirement = visibleAccounts.filter((a) => a.type === '401k');
   const cards = visibleAccounts.filter((a) => a.type === 'credit-card');
   const loans = visibleAccounts.filter((a) => a.type === 'auto-loan' || a.type === 'mortgage');
   const selected = user.accounts.find((a) => a.id === selectedId) || null;
@@ -368,13 +371,15 @@ export const BankingDashboard: React.FC<Props> = ({
     inv.cash + inv.holdings.reduce((sum, h) => sum + h.shares * h.price, 0);
 
   const totalBank = deposits.reduce((s, a) => s + a.balance, 0);
+  const totalRetirement = retirement.reduce((s, a) => s + a.balance, 0);
   const totalCards = cards.reduce((s, a) => s + a.balance, 0);
   const totalLoans = loans.reduce((s, a) => s + a.balance, 0);
   const points = cards.reduce((s, a) => s + (a.rewardsPoints || 0), 0);
-  const netWorth = totalBank + totalInvestments - totalCards - totalLoans;
+  const netWorth = totalBank + totalRetirement + totalInvestments - totalCards - totalLoans;
 
   const groups = [
     { key: 'bank', label: 'Bank accounts', accounts: deposits },
+    { key: 'retirement', label: 'Retirement accounts', accounts: retirement },
     { key: 'cards', label: 'Credit cards', accounts: cards },
     { key: 'loans', label: 'Loans & lines of credit', accounts: loans },
   ].filter((g) => g.accounts.length > 0);
@@ -1067,10 +1072,11 @@ export const BankingDashboard: React.FC<Props> = ({
 
             {/* Net worth & balances summary */}
             <section className="mt-5 border rounded-[6px] bg-white" style={{ borderColor: LINE }}>
-              <div className="grid grid-cols-2 lg:grid-cols-4 divide-x divide-[#E4E6E8]">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 divide-x divide-[#E4E6E8]">
                 {[
-                  { label: t('Net worth', 'Patrimonio neto'), value: netWorth, hint: t('Bank + J.P. Morgan − debt', 'Banco + J.P. Morgan − deuda') },
+                  { label: t('Net worth', 'Patrimonio neto'), value: netWorth, hint: t('Bank + 401(k) + J.P. Morgan − debt', 'Banco + 401(k) + J.P. Morgan − deuda') },
                   { label: t('Bank accounts', 'Cuentas bancarias'), value: totalBank, hint: `${deposits.length} ${t(deposits.length === 1 ? 'account' : 'accounts', deposits.length === 1 ? 'cuenta' : 'cuentas')}` },
+                  { label: t('401(k) retirement', 'Jubilación 401(k)'), value: totalRetirement, hint: `${retirement.length} ${t(retirement.length === 1 ? 'plan' : 'plans', retirement.length === 1 ? 'plan' : 'planes')}` },
                   { label: t('Investments', 'Inversiones'), value: totalInvestments, hint: t('J.P. Morgan Self-Directed', 'J.P. Morgan autodirigido') },
                   { label: t('Credit cards', 'Tarjetas de crédito'), value: totalCards, hint: `${cards.length} ${t(cards.length === 1 ? 'card' : 'cards', cards.length === 1 ? 'tarjeta' : 'tarjetas')} · ${t('balance owed', 'saldo adeudado')}` },
                 ].map((item, i) => (
@@ -1115,7 +1121,7 @@ export const BankingDashboard: React.FC<Props> = ({
                 {groups.map((g) => (
                   <section key={g.key} className="mb-5">
                     <div className="flex items-baseline justify-between mb-2">
-                      <h2 className="text-[15px] font-semibold" style={{ color: INK }}>{spanishMode ? ({ bank: 'Cuentas bancarias', cards: 'Tarjetas de crédito', loans: 'Préstamos y líneas de crédito' } as Record<string,string>)[g.key] : g.label}</h2>
+                      <h2 className="text-[15px] font-semibold" style={{ color: INK }}>{spanishMode ? ({ bank: 'Cuentas bancarias', retirement: 'Cuentas de jubilación', cards: 'Tarjetas de crédito', loans: 'Préstamos y líneas de crédito' } as Record<string,string>)[g.key] : g.label}</h2>
                       <span className="text-[12px]" style={{ color: MUTED }}>
                         {g.accounts.length} account{g.accounts.length === 1 ? '' : 's'}
                       </span>
@@ -1472,7 +1478,9 @@ export const BankingDashboard: React.FC<Props> = ({
                           ? 'Current balance'
                           : selected.type === 'auto-loan'
                             ? 'Loan balance'
-                            : 'Available balance'}
+                            : selected.type === '401k'
+                              ? 'Retirement balance'
+                              : 'Available balance'}
                       </Dotted>
                     </span>
                     <span className="text-[#C9CDD1]">|</span>

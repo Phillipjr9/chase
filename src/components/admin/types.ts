@@ -61,6 +61,7 @@ export interface AdminUserRow {
   accountCount: number;
   transactionCount?: number;
   depositBalance: number;
+  retirementBalance?: number;
   cardBalance: number;
   loanBalance?: number;
 }
@@ -70,6 +71,7 @@ export interface AdminMetrics {
   suspendedUsers: number;
   accounts: number;
   deposits: number;
+  retirementBalances?: number;
   cardBalances: number;
   loanBalances?: number;
   scheduledPayments: number;

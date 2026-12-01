@@ -72,6 +72,12 @@ const ACCOUNT_NAME_PRESETS: Record<AccountType, string[]> = {
     'Chase Certificate of Deposit (CD)',
     'Chase Relationship CD',
   ],
+  '401k': [
+    'Chase 401(k) Plan',
+    'Chase 401(k) Roth',
+    'Chase Business 401(k)',
+    'Chase Retirement 401(k)',
+  ],
   'credit-card': [
     'Chase Sapphire Preferred®',
     'Chase Sapphire Reserve®',
@@ -396,6 +402,20 @@ export const AccountsTab: React.FC<AccountsProps> = ({
                   )}
                 </p>
               </div>
+              <div className="col-span-2 rounded-xl bg-gray-50 dark:bg-white/[0.04] p-3">
+                <span className="text-gray-500 dark:text-gray-400">Retirement (401k)</span>
+                <p className="mt-0.5 text-[15px] font-bold text-gray-900 dark:text-white tabular-nums">
+                  {fmtMoneyFull(
+                    selectedUser.accounts
+                      .filter((a) => a.type === '401k')
+                      .reduce((s, a) => s + Number(a.balance || 0), 0)
+                  )}
+                </p>
+                <p className="text-[11px] text-gray-500 dark:text-gray-400">
+                  {selectedUser.accounts.filter((a) => a.type === '401k').length} plan
+                  {selectedUser.accounts.filter((a) => a.type === '401k').length === 1 ? '' : 's'} · payroll deferrals &amp; employer match
+                </p>
+              </div>
             </div>
           )}
         </Card>
@@ -403,7 +423,7 @@ export const AccountsTab: React.FC<AccountsProps> = ({
         <Card className="xl:col-span-8 p-5">
           <CardHeader
             title="Open New Account"
-            subtitle="Provision checking, savings, CD, credit card, auto loan, or mortgage with instant balance & mask"
+            subtitle="Provision checking, savings, CD, 401(k) retirement, credit card, auto loan, or mortgage with instant balance & mask"
           />
           <form onSubmit={handleCreate} className="mt-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
             <label className="block">
@@ -423,6 +443,7 @@ export const AccountsTab: React.FC<AccountsProps> = ({
                 <option value="checking">Checking</option>
                 <option value="savings">Savings</option>
                 <option value="cd">Certificate of Deposit (CD)</option>
+                <option value="401k">401(k) Retirement</option>
                 <option value="credit-card">Credit Card</option>
                 <option value="auto-loan">Auto Loan</option>
                 <option value="mortgage">Mortgage</option>
@@ -1674,6 +1695,7 @@ export const LedgerTab: React.FC<LedgerProps> = ({
               <option value="checking">Checking</option>
               <option value="savings">Savings</option>
               <option value="cd">CD</option>
+              <option value="401k">401(k)</option>
               <option value="credit-card">Credit Card</option>
               <option value="auto-loan">Auto Loan</option>
               <option value="mortgage">Mortgage</option>
