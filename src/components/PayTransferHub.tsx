@@ -1805,7 +1805,7 @@ const LoanPage: React.FC<{
                 { k: 'Remaining balance', v: fmtMoney(loan.balance) },
                 { k: 'Monthly payment', v: fmtMoney(monthly) },
                 { k: 'Interest rate', v: `${loan.apr}%` },
-                { k: 'Next due', v: fmtDueDate(nextDueDate(home?.dueDay ?? 1)) },
+                { k: 'Next due', v: home?.dueDay ? fmtDueDate(nextDueDate(home.dueDay)) : 'Not set' },
               ].map((item) => (
                 <div key={item.k}>
                   <p className="text-[11px]" style={{ color: FAINT }}>{item.k}</p>

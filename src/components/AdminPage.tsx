@@ -1971,7 +1971,7 @@ export const AdminPage: React.FC<{
           key: `u-${u.id}`,
           type: 'Customer',
           label: `${u.fullName} (@${u.username})`,
-          detail: `${u.accountCount} accounts · Deposits ${fmtMoneyFull(u.depositBalance)} · Credit ${u.creditScore ?? 750}`,
+          detail: `${u.accountCount} accounts · Deposits ${fmtMoneyFull(u.depositBalance)} · Credit ${u.creditScore ?? 'not enrolled'}`,
           action: () => void selectUserAndMaybeGo(u.id, 'users'),
         });
       }
@@ -2590,7 +2590,11 @@ export const AdminPage: React.FC<{
                 </span>
                 <span>
                   Credit Score:{' '}
-                  <strong className="text-[#1A4488]">{selectedUser.credit?.score ?? 750}</strong>
+                  <strong className="text-[#1A4488]">
+                    {selectedUser.credit?.enrolled && selectedUser.credit.score
+                      ? selectedUser.credit.score
+                      : 'Not enrolled'}
+                  </strong>
                 </span>
               </div>
             )}

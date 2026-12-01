@@ -43,6 +43,7 @@ import {
   nextDueDate,
   fmtDueDate,
   tradeInvestment,
+  depositToInvestments,
   redeemPoints,
   updateSecuritySettings,
   updateCardControls,
@@ -155,7 +156,38 @@ export const InvestmentsView: React.FC<{
   user: User;
   onUpdateUser: (u: User) => void;
 }> = ({ user, onUpdateUser }) => {
-  const portfolio = user.investments || { accountMask: '7192', cash: 2450, holdings: [] };
+  const portfolio = user.investments || { accountMask: '', cash: 0, holdings: [] };
+  const fundingAccounts = user.accounts.filter(
+    (a) => a.type === 'checking' || a.type === 'savings'
+  );
+  const [fundAccountId, setFundAccountId] = useState(fundingAccounts[0]?.id || '');
+  const [fundAmount, setFundAmount] = useState('');
+  const [fundNotice, setFundNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
+  const [funding, setFunding] = useState(false);
+  const moveFunds = async () => {
+    const amount = Number(fundAmount);
+    if (!fundAccountId) {
+      setFundNotice({ kind: 'error', text: 'Choose an account to move money from.' });
+      return;
+    }
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setFundNotice({ kind: 'error', text: 'Enter an amount greater than zero.' });
+      return;
+    }
+    setFunding(true);
+    try {
+      onUpdateUser(await depositToInvestments(fundAccountId, amount));
+      setFundNotice({
+        kind: 'success',
+        text: `${fmtMoney(amount)} moved into your brokerage sweep account and ready to trade.`,
+      });
+      setFundAmount('');
+    } catch (e) {
+      setFundNotice({ kind: 'error', text: e instanceof Error ? e.message : 'Transfer failed.' });
+    } finally {
+      setFunding(false);
+    }
+  };
   const [symbol, setSymbol] = useState(MARKET_QUOTES[0].symbol);
   const [side, setSide] = useState<'buy' | 'sell'>('buy');
   const [shares, setShares] = useState('1');
@@ -198,11 +230,12 @@ export const InvestmentsView: React.FC<{
         <div>
           <JpmwmLogo className="h-[24px] w-auto mb-2" />
           <p className="text-[13px]" style={{ color: MUT }}>
-            J.P. Morgan Self-Directed Investing (…{portfolio.accountMask}) · $0 online commission trades
+            J.P. Morgan Self-Directed Investing
+            {portfolio.accountMask ? ` (…${portfolio.accountMask})` : ''} · $0 online commission trades
           </p>
         </div>
-        <span className="text-[12px] font-semibold px-3 py-1 rounded-full bg-[#EAF7EE] text-[#138842]">
-          Markets open · Real-time quotes
+        <span className="text-[12px] font-semibold px-3 py-1 rounded-full bg-[#EEF3F8] text-[#1A4488]">
+          Simulated market quotes
         </span>
       </div>
 
@@ -236,6 +269,66 @@ export const InvestmentsView: React.FC<{
         </div>
       </Panel>
 
+      <Panel className="mt-5 p-5">
+        <h2 className="text-[15px] font-semibold" style={{ color: INK }}>Move money in</h2>
+        <p className="mt-0.5 text-[12.5px]" style={{ color: MUT }}>
+          Fund the brokerage from your own Chase checking or savings account before trading.
+        </p>
+        {fundingAccounts.length === 0 ? (
+          <p className="mt-3 text-[12.5px]" style={{ color: MUT }}>
+            Open a checking or savings account to move money into investing.
+          </p>
+        ) : (
+          <div className="mt-3 flex flex-wrap items-end gap-3">
+            <label className="block">
+              <span className="block text-[11.5px] font-semibold" style={{ color: MUT }}>From</span>
+              <select
+                value={fundAccountId}
+                onChange={(e) => setFundAccountId(e.target.value)}
+                className="mt-1 h-9 px-2 border rounded-[4px] text-[13px]"
+                style={{ borderColor: '#B7BEC6' }}
+              >
+                {fundingAccounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.nickname?.trim() || a.name} (…{a.mask}) · {fmtMoney(a.balance)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block">
+              <span className="block text-[11.5px] font-semibold" style={{ color: MUT }}>Amount</span>
+              <input
+                type="number"
+                min={0}
+                step="0.01"
+                value={fundAmount}
+                onChange={(e) => setFundAmount(e.target.value)}
+                placeholder="0.00"
+                className="mt-1 h-9 px-2 border rounded-[4px] text-[13px] w-[140px]"
+                style={{ borderColor: '#B7BEC6' }}
+              />
+            </label>
+            <button
+              type="button"
+              onClick={moveFunds}
+              disabled={funding}
+              className="h-9 px-4 rounded-[4px] text-[13px] font-semibold text-white cursor-pointer disabled:opacity-60"
+              style={{ backgroundColor: BLUE }}
+            >
+              {funding ? 'Moving…' : 'Move money'}
+            </button>
+            {fundNotice && (
+              <p
+                role="status"
+                className={`text-[12.5px] ${fundNotice.kind === 'error' ? 'text-[#B42318]' : 'text-[#138842]'}`}
+              >
+                {fundNotice.text}
+              </p>
+            )}
+          </div>
+        )}
+      </Panel>
+
       <div className="mt-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Holdings table */}
         <div className="lg:col-span-8">
@@ -256,6 +349,13 @@ export const InvestmentsView: React.FC<{
                   </tr>
                 </thead>
                 <tbody>
+                  {portfolio.holdings.length === 0 && (
+                    <tr className="border-t" style={{ borderColor: '#EFF0F1' }}>
+                      <td className="px-5 py-6 text-[13px]" style={{ color: MUT }} colSpan={5}>
+                        No positions yet. Move money in above, then buy your first holding.
+                      </td>
+                    </tr>
+                  )}
                   {portfolio.holdings.map((h) => {
                     const mv = h.shares * h.price;
                     const g = mv - h.shares * h.avgCost;
@@ -615,6 +715,7 @@ export const TravelView: React.FC<{
 export const SpendingView: React.FC<{ user: User; onUpdateUser: (user: User) => void }> = ({ user, onUpdateUser }) => {
   const [budgets, setBudgets] = useState<Record<string, number>>(user.budgets || defaultBudgets());
   const [budgetNotice, setBudgetNotice] = useState<string | null>(null);
+  const [newCategory, setNewCategory] = useState('');
   useEffect(() => setBudgets(user.budgets || defaultBudgets()), [user.budgets]);
   const persistBudgets = async () => {
     try {
@@ -639,9 +740,9 @@ export const SpendingView: React.FC<{ user: User; onUpdateUser: (user: User) => 
     }
   }
 
-  const categories = Object.keys(budgets);
+  const categories = Array.from(new Set([...Object.keys(budgets), ...Object.keys(totals)])).sort();
   const totalSpent = categories.reduce((s, c) => s + (totals[c] || 0), 0);
-  const totalBudget = categories.reduce((s, c) => s + budgets[c], 0);
+  const totalBudget = categories.reduce((s, c) => s + (budgets[c] || 0), 0);
 
   return (
     <div className="max-w-[1240px] mx-auto px-4 sm:px-8 py-6">
@@ -678,9 +779,10 @@ export const SpendingView: React.FC<{ user: User; onUpdateUser: (user: User) => 
       <div className="mt-5 grid grid-cols-1 md:grid-cols-2 gap-4">
         {categories.map((cat) => {
           const spent = totals[cat] || 0;
-          const limit = budgets[cat];
+          const limit = budgets[cat] || 0;
+          const hasBudget = limit > 0;
           const pct = limit > 0 ? Math.min(100, Math.round((spent / limit) * 100)) : 0;
-          const over = spent > limit;
+          const over = hasBudget && spent > limit;
           return (
             <Panel key={cat} className="p-4">
               <div className="flex items-center justify-between gap-3">
@@ -713,12 +815,51 @@ export const SpendingView: React.FC<{ user: User; onUpdateUser: (user: User) => 
                 />
               </div>
               <p className="mt-1.5 text-[11.5px]" style={{ color: over ? '#B42318' : MUT }}>
-                {over ? `Over budget by ${fmtMoney(spent - limit)}` : `${fmtMoney(limit - spent)} left · ${pct}% used`}
+                {!hasBudget
+                  ? 'No budget set for this category yet.'
+                  : over
+                    ? `Over budget by ${fmtMoney(spent - limit)}`
+                    : `${fmtMoney(limit - spent)} left · ${pct}% used`}
               </p>
             </Panel>
           );
         })}
       </div>
+
+      <Panel className="mt-4 p-4">
+        <p className="text-[13px] font-semibold" style={{ color: INK }}>Add a budget category</p>
+        <p className="mt-0.5 text-[12px]" style={{ color: MUT }}>
+          Categories you spend in appear automatically. Add any other category you want to cap.
+        </p>
+        <form
+          className="mt-3 flex flex-wrap items-end gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const name = newCategory.trim();
+            if (!name) return;
+            const next = { ...budgets, [name]: budgets[name] ?? 0 };
+            setBudgets(next);
+            setNewCategory('');
+            void saveBudgets(next).then(onUpdateUser).catch(() => setBudgetNotice('Could not save budgets.'));
+          }}
+        >
+          <input
+            aria-label="New budget category"
+            value={newCategory}
+            onChange={(e) => setNewCategory(e.target.value)}
+            placeholder="e.g. Childcare"
+            className="h-9 px-3 border rounded-[4px] text-[13px] w-[220px]"
+            style={{ borderColor: '#B7BEC6' }}
+          />
+          <button
+            type="submit"
+            className="h-9 px-4 rounded-[4px] text-[13px] font-semibold text-white cursor-pointer"
+            style={{ backgroundColor: BLUE }}
+          >
+            Add category
+          </button>
+        </form>
+      </Panel>
     </div>
   );
 };

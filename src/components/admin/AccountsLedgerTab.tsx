@@ -166,6 +166,11 @@ export interface AccountPatchPayload {
   nickname?: string;
   mask?: string;
   employer?: string;
+  deferralPct?: number | null;
+  matchPct?: number | null;
+  vestingPct?: number | null;
+  beneficiaryName?: string;
+  beneficiaryRelationship?: string;
   routingNumber?: string;
   accountNumber?: string;
   balance: number;
@@ -199,6 +204,9 @@ interface AccountsProps {
     routingNumber?: string;
     accountNumber?: string;
     employer?: string;
+    deferralPct?: number;
+    matchPct?: number;
+    vestingPct?: number;
   }) => Promise<boolean>;
   onSaveAccount: (accountId: string, patch: AccountPatchPayload) => Promise<void>;
   onDeleteAccount: (accountId: string) => Promise<void>;
@@ -233,6 +241,11 @@ interface AccountDraft {
   name: string;
   nickname: string;
   employer: string;
+  deferralPct: string;
+  matchPct: string;
+  vestingPct: string;
+  beneficiaryName: string;
+  beneficiaryRelationship: string;
   mask: string;
   routingNumber: string;
   accountNumber: string;
@@ -275,6 +288,8 @@ export const AccountsTab: React.FC<AccountsProps> = ({
   const [newEmployer, setNewEmployer] = useState('');
   const [useCustomEmployer, setUseCustomEmployer] = useState(false);
   const [customEmployerIds, setCustomEmployerIds] = useState<Record<string, boolean>>({});
+  const [newDeferralPct, setNewDeferralPct] = useState('');
+  const [newMatchPct, setNewMatchPct] = useState('');
   const [selectedAccountIds, setSelectedAccountIds] = useState<string[]>([]);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [bulkDeleteConfirm, setBulkDeleteConfirm] = useState('');
@@ -304,6 +319,11 @@ export const AccountsTab: React.FC<AccountsProps> = ({
             name: a.name,
             nickname: a.nickname || '',
             employer: a.employer || '',
+            deferralPct: a.deferralPct == null ? '' : String(a.deferralPct),
+            matchPct: a.matchPct == null ? '' : String(a.matchPct),
+            vestingPct: a.vestingPct == null ? '' : String(a.vestingPct),
+            beneficiaryName: a.beneficiaryName || '',
+            beneficiaryRelationship: a.beneficiaryRelationship || '',
             mask: a.mask || '0000',
             routingNumber: a.routingNumber || '',
             accountNumber: a.accountNumber || '',
@@ -336,6 +356,9 @@ export const AccountsTab: React.FC<AccountsProps> = ({
       routingNumber: newRoutingNumber.trim() || undefined,
       accountNumber: newAccountNumber.trim() || undefined,
       employer: newType === '401k' ? newEmployer.trim() || undefined : undefined,
+      deferralPct:
+        newType === '401k' && newDeferralPct !== '' ? Number(newDeferralPct) : undefined,
+      matchPct: newType === '401k' && newMatchPct !== '' ? Number(newMatchPct) : undefined,
     });
     if (ok) {
       setNewName('');
@@ -346,6 +369,8 @@ export const AccountsTab: React.FC<AccountsProps> = ({
       setNewAccountNumber('');
       setNewEmployer('');
       setUseCustomEmployer(false);
+      setNewDeferralPct('');
+      setNewMatchPct('');
     }
   };
 
@@ -557,6 +582,38 @@ export const AccountsTab: React.FC<AccountsProps> = ({
                 )}
               </label>
             )}
+            {newType === '401k' && (
+              <>
+                <label className="block">
+                  <span className="block text-[11px] font-medium text-gray-600 dark:text-gray-300 mb-1">
+                    Employee Deferral (%)
+                  </span>
+                  <TextInput
+                    type="number"
+                    min={0}
+                    max={100}
+                    step="0.5"
+                    placeholder="Optional"
+                    value={newDeferralPct}
+                    onChange={(e) => setNewDeferralPct(e.target.value)}
+                  />
+                </label>
+                <label className="block">
+                  <span className="block text-[11px] font-medium text-gray-600 dark:text-gray-300 mb-1">
+                    Employer Match (%)
+                  </span>
+                  <TextInput
+                    type="number"
+                    min={0}
+                    max={300}
+                    step="1"
+                    placeholder="Optional"
+                    value={newMatchPct}
+                    onChange={(e) => setNewMatchPct(e.target.value)}
+                  />
+                </label>
+              </>
+            )}
             <label className="block lg:col-span-2">
               <span className="block text-[11px] font-medium text-gray-600 dark:text-gray-300 mb-1">
                 Account Display Name
@@ -708,6 +765,11 @@ export const AccountsTab: React.FC<AccountsProps> = ({
               name: account.name,
               nickname: account.nickname || '',
               employer: account.employer || '',
+              deferralPct: account.deferralPct == null ? '' : String(account.deferralPct),
+              matchPct: account.matchPct == null ? '' : String(account.matchPct),
+              vestingPct: account.vestingPct == null ? '' : String(account.vestingPct),
+              beneficiaryName: account.beneficiaryName || '',
+              beneficiaryRelationship: account.beneficiaryRelationship || '',
               mask: account.mask || '0000',
               balance: String(account.balance),
               creditLimit: account.creditLimit == null ? '' : String(account.creditLimit),
@@ -789,7 +851,7 @@ export const AccountsTab: React.FC<AccountsProps> = ({
                         <ChaseCardImage product={cardProductFor(account.name, account.type)} />
                       </div>
                     ) : account.type === '401k' ? (
-                      <RetirementPlanLogo size="lg" />
+                      <RetirementPlanLogo size="lg" employer={account.employer} />
                     ) : (
                       <div className="w-11 h-11 rounded-lg bg-[#F2F6FB] border border-[#CFE0F0] flex items-center justify-center shrink-0">
                         <ChaseIcon name={iconForAccountType(account.type)} size={24} />
@@ -994,7 +1056,101 @@ export const AccountsTab: React.FC<AccountsProps> = ({
                           }
                         />
                       )}
+                      <p className="mt-1 text-[10.5px] text-gray-500 dark:text-gray-400">
+                        Plan terms used by history generation.
+                      </p>
                     </label>
+                  )}
+                  {account.type === '401k' && (
+                    <>
+                      <label className="block">
+                        <span className="block text-[10.5px] font-semibold text-gray-500 dark:text-gray-400 mb-1">
+                          Employee Deferral (%)
+                        </span>
+                        <TextInput
+                          type="number"
+                          min={0}
+                          max={100}
+                          step="0.5"
+                          placeholder="Not set"
+                          value={draft.deferralPct}
+                          onChange={(e) =>
+                            setDrafts((prev) => ({
+                              ...prev,
+                              [account.id]: { ...draft, deferralPct: e.target.value },
+                            }))
+                          }
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="block text-[10.5px] font-semibold text-gray-500 dark:text-gray-400 mb-1">
+                          Employer Match (% of deferral)
+                        </span>
+                        <TextInput
+                          type="number"
+                          min={0}
+                          max={300}
+                          step="1"
+                          placeholder="Not set"
+                          value={draft.matchPct}
+                          onChange={(e) =>
+                            setDrafts((prev) => ({
+                              ...prev,
+                              [account.id]: { ...draft, matchPct: e.target.value },
+                            }))
+                          }
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="block text-[10.5px] font-semibold text-gray-500 dark:text-gray-400 mb-1">
+                          Vested (%)
+                        </span>
+                        <TextInput
+                          type="number"
+                          min={0}
+                          max={100}
+                          step="1"
+                          placeholder="Not set"
+                          value={draft.vestingPct}
+                          onChange={(e) =>
+                            setDrafts((prev) => ({
+                              ...prev,
+                              [account.id]: { ...draft, vestingPct: e.target.value },
+                            }))
+                          }
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="block text-[10.5px] font-semibold text-gray-500 dark:text-gray-400 mb-1">
+                          Beneficiary
+                        </span>
+                        <TextInput
+                          placeholder="Full name"
+                          value={draft.beneficiaryName}
+                          onChange={(e) =>
+                            setDrafts((prev) => ({
+                              ...prev,
+                              [account.id]: { ...draft, beneficiaryName: e.target.value },
+                            }))
+                          }
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="block text-[10.5px] font-semibold text-gray-500 dark:text-gray-400 mb-1">
+                          Beneficiary Relationship
+                        </span>
+                        <TextInput
+                          placeholder="e.g. Spouse"
+                          value={draft.beneficiaryRelationship}
+                          onChange={(e) =>
+                            setDrafts((prev) => ({
+                              ...prev,
+                              [account.id]: { ...draft, beneficiaryRelationship: e.target.value },
+                            }))
+                          }
+                        />
+                      </label>
+                    </>
                   )}
                   <label className="block">
                     <span className="block text-[10.5px] font-semibold text-gray-500 dark:text-gray-400 mb-1">
@@ -1246,7 +1402,16 @@ export const AccountsTab: React.FC<AccountsProps> = ({
                           void onSaveAccount(account.id, {
                             name: draft.name,
                             nickname: draft.nickname,
-                            ...(account.type === '401k' ? { employer: draft.employer } : {}),
+                            ...(account.type === '401k'
+                              ? {
+                                  employer: draft.employer,
+                                  deferralPct: draft.deferralPct === '' ? null : Number(draft.deferralPct),
+                                  matchPct: draft.matchPct === '' ? null : Number(draft.matchPct),
+                                  vestingPct: draft.vestingPct === '' ? null : Number(draft.vestingPct),
+                                  beneficiaryName: draft.beneficiaryName,
+                                  beneficiaryRelationship: draft.beneficiaryRelationship,
+                                }
+                              : {}),
                             mask: draft.mask.length === 4 ? draft.mask : account.mask,
                             ...(draft.routingNumber.trim()
                               ? { routingNumber: draft.routingNumber.trim() }

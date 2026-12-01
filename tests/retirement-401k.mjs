@@ -108,6 +108,24 @@ try {
   })).user.accounts.find((a) => a.id === plan.id);
   assert.equal(repatched.employer, 'Initech Systems', 'the employer must be editable on an existing plan');
 
+  /* 1c. Plan terms are stored and drive the generator. */
+  const withTerms = (await api(`/api/admin/users/${userId}/accounts/${plan.id}`, {
+    method: 'PUT',
+    token,
+    body: { account: { deferralPct: 6, matchPct: 100, vestingPct: 60, beneficiaryName: 'Riley Chen', beneficiaryRelationship: 'Spouse' } },
+  })).account;
+  assert.equal(withTerms.deferralPct, 6, 'employee deferral percentage must be stored');
+  assert.equal(withTerms.matchPct, 100, 'employer match percentage must be stored');
+  assert.equal(withTerms.vestingPct, 60, 'vested percentage must be stored');
+  assert.equal(withTerms.beneficiaryName, 'Riley Chen', 'beneficiary must be stored');
+  assert.equal(withTerms.beneficiaryRelationship, 'Spouse');
+  await api(`/api/admin/users/${userId}/accounts/${plan.id}`, {
+    method: 'PUT',
+    token,
+    expected: 400,
+    body: { account: { deferralPct: 400 } },
+  });
+
   /* 2. Unknown account types are still rejected. */
   await api(`/api/admin/users/${userId}/accounts`, {
     method: 'POST',
@@ -163,6 +181,12 @@ try {
     planRows.some((t) => /Employer match · Initech Systems/.test(t.description)),
     'missing employer 401(k) match naming the employer'
   );
+  const employeeRows = planRows.filter((t) => /Employee 401\(k\) contribution/.test(t.description));
+  const matchRows = planRows.filter((t) => /Employer match/.test(t.description));
+  const dollarForDollar = matchRows.some((matchRow) =>
+    employeeRows.some((row) => Math.abs(Number(row.amount) - Number(matchRow.amount)) < 0.02)
+  );
+  assert.ok(dollarForDollar, 'a 100% match setting must produce match amounts equal to the deferral');
   assert.ok(planRows.some((t) => /Market (gain|loss) · 401\(k\)/.test(t.description)), 'missing 401(k) market movement');
   assert.ok(
     fullChecking.transactions.some((t) => /401\(k\) deferral · Initech Systems payroll/.test(t.description)),

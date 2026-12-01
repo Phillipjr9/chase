@@ -1141,7 +1141,11 @@ export const BankingDashboard: React.FC<Props> = ({
                               {account.type === 'credit-card' || account.type === 'checking' ? (
                                 <CardArt account={account} className="w-[70px] h-[44px]" />
                               ) : account.type === '401k' ? (
-                                <RetirementPlanLogo size="lg" className="w-[70px] h-[44px]" />
+                                <RetirementPlanLogo
+                                  size="lg"
+                                  className="w-[70px] h-[44px]"
+                                  employer={account.employer}
+                                />
                               ) : (
                                 <span className="w-[70px] h-[44px] rounded-[5px] bg-[#EEF3F8] flex items-center justify-center shrink-0">
                                   {accountIcon(account.type)}
@@ -1535,18 +1539,53 @@ export const BankingDashboard: React.FC<Props> = ({
                             ...(selected.apr == null
                               ? []
                               : [{ k: 'Rate of return', v: `${selected.apr}%` }]),
+                            ...(selected.deferralPct == null
+                              ? []
+                              : [{ k: 'Employee deferral', v: `${selected.deferralPct}%` }]),
+                            ...(selected.matchPct == null
+                              ? []
+                              : [{ k: 'Employer match', v: `${selected.matchPct}% of deferral` }]),
+                            ...(selected.vestingPct == null
+                              ? []
+                              : [{ k: 'Vested', v: `${selected.vestingPct}%` }]),
+                            ...(selected.beneficiaryName?.trim()
+                              ? [
+                                  {
+                                    k: 'Beneficiary',
+                                    v: selected.beneficiaryRelationship?.trim()
+                                      ? `${selected.beneficiaryName.trim()} (${selected.beneficiaryRelationship.trim()})`
+                                      : selected.beneficiaryName.trim(),
+                                  },
+                                ]
+                              : []),
+                            ...(selected.apr == null
+                              ? []
+                              : [
+                                  {
+                                    k: 'Projected in 10 years',
+                                    v: fmtMoney(
+                                      selected.balance * Math.pow(1 + selected.apr / 100, 10)
+                                    ),
+                                  },
+                                  {
+                                    k: 'Projected in 20 years',
+                                    v: fmtMoney(
+                                      selected.balance * Math.pow(1 + selected.apr / 100, 20)
+                                    ),
+                                  },
+                                ]),
                           ]
                         : isLoan(selected)
                         ? [
                             { k: 'Remaining balance', v: fmtMoney(selected.balance) },
                             { k: 'Monthly payment', v: fmtMoney(selected.monthlyPayment || 0) },
-                            { k: 'Next payment due', v: fmtDueDate(nextDueDate(user.home?.dueDay ?? 1)) },
+                            { k: 'Next payment due', v: user.home?.dueDay ? fmtDueDate(nextDueDate(user.home.dueDay)) : 'Not set' },
                             { k: 'Interest rate', v: `${selected.apr ?? 0}%` },
                           ]
                         : [
                             { k: 'Statement balance', v: fmtMoney(selected.balance) },
                             { k: 'Minimum payment due', v: fmtMoney(Math.max(0, Math.min(selected.balance, Math.max(35, selected.balance * 0.02)))) },
-                            { k: 'Payment due date', v: fmtDueDate(nextDueDate(user.home?.dueDay ?? 1)) },
+                            { k: 'Payment due date', v: user.home?.dueDay ? fmtDueDate(nextDueDate(user.home.dueDay)) : 'Not set' },
                             {
                               k: selected.type === 'credit-card' ? 'Purchase APR' : 'APY',
                               v: selected.apr == null ? 'Not set' : `${selected.apr}%`,
@@ -1567,7 +1606,11 @@ export const BankingDashboard: React.FC<Props> = ({
                     <CardArt account={selected} className="w-[116px] h-[74px]" />
                   )}
                   {selected.type === '401k' && (
-                    <RetirementPlanLogo size="lg" className="w-[116px] h-[74px]" />
+                    <RetirementPlanLogo
+                      size="lg"
+                      className="w-[116px] h-[74px]"
+                      employer={selected.employer}
+                    />
                   )}
                   <div className="flex items-center gap-6 sm:gap-8 text-right">
                     {selected.type === 'credit-card' ? (
@@ -1612,7 +1655,7 @@ export const BankingDashboard: React.FC<Props> = ({
                           <p className="text-[11.5px]" style={{ color: '#8A929A' }}>Interest rate</p>
                         </div>
                         <div>
-                          <p className="text-[14px]" style={{ color: '#353535' }}>{fmtDueDate(nextDueDate(user.home?.dueDay ?? 1))}</p>
+                          <p className="text-[14px]" style={{ color: '#353535' }}>{user.home?.dueDay ? fmtDueDate(nextDueDate(user.home.dueDay)) : 'Not set'}</p>
                           <p className="text-[11.5px]" style={{ color: '#8A929A' }}>Next due</p>
                         </div>
                       </>

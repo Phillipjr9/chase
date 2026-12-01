@@ -153,16 +153,8 @@ function tx(description, amount, category, daysAgo) {
 }
 
 export function defaultInvestments() {
-  return {
-    accountMask: '7192',
-    cash: 2450.0,
-    holdings: [
-      { symbol: 'VOO', name: 'Vanguard S&P 500 ETF', shares: 24, avgCost: 492.10, price: 548.20 },
-      { symbol: 'JPM', name: 'JPMorgan Chase & Co.', shares: 30, avgCost: 218.40, price: 264.50 },
-      { symbol: 'AAPL', name: 'Apple Inc.', shares: 18, avgCost: 196.00, price: 229.40 },
-      { symbol: 'JEPI', name: 'JPMorgan Equity Premium Income ETF', shares: 65, avgCost: 56.10, price: 58.90 },
-    ],
-  };
+  /* No invented positions or cash: the brokerage starts empty. */
+  return { accountMask: '', cash: 0, holdings: [] };
 }
 
 export function defaultSecurity() {
@@ -175,62 +167,20 @@ export function defaultSecurity() {
 }
 
 export function defaultCredit() {
-  const history = [
-    { weeksAgo: 11, score: 764 },
-    { weeksAgo: 10, score: 767 },
-    { weeksAgo: 9, score: 765 },
-    { weeksAgo: 8, score: 770 },
-    { weeksAgo: 7, score: 772 },
-    { weeksAgo: 6, score: 771 },
-    { weeksAgo: 5, score: 775 },
-    { weeksAgo: 4, score: 778 },
-    { weeksAgo: 3, score: 776 },
-    { weeksAgo: 2, score: 780 },
-    { weeksAgo: 1, score: 788 },
-    { weeksAgo: 0, score: 782 },
-  ];
+  /* Nothing is enrolled until a super admin records a real score. */
   return {
-    score: 782,
+    enrolled: false,
+    score: 0,
     bureau: 'Experian',
     model: 'VantageScore® 3.0',
-    goal: 800,
-    enrolledAt: daysAgoIso(140),
-    history,
-    factors: [
-      { id: 'payment-history', label: 'Payment history', status: 'good', weight: 'Extremely influential', detail: 'No late payments appear in this sample credit file.' },
-      { id: 'credit-utilization', label: 'Credit utilization', status: 'good', weight: 'Highly influential', detail: 'Reported revolving utilization is about 8%.' },
-      { id: 'balances', label: 'Balances', status: 'fair', weight: 'Moderately influential', detail: 'Reported card balances increased $120 since the prior update.' },
-      { id: 'credit-history', label: 'Credit history', status: 'good', weight: 'Highly influential', detail: 'Your oldest reported account is about 6 years old.' },
-      { id: 'credit-checks', label: 'Recent credit behavior', status: 'good', weight: 'Less influential', detail: '1 hard inquiry in the past 12 months; none in the past 6 months.' },
-      { id: 'available-credit', label: 'Available credit', status: 'good', weight: 'Less influential', detail: '$17,917 available across 2 open cards in this sample file.' },
-    ],
-    changes: [
-      { id: 'chg-latest', date: daysAgoIso(6), delta: -6, reason: 'Card balance increased by $120 this week.' },
-      { id: 'chg-prev', date: daysAgoIso(13), delta: 8, reason: 'Your Target balance decreased by $89.99.' },
-      { id: 'chg-prior', date: daysAgoIso(20), delta: 2, reason: 'On-time payment reported by Chase.' },
-    ],
-    report: {
-      pulledAt: daysAgoIso(3),
-      accounts: [
-        { name: 'Chase Sapphire Preferred®', type: 'Credit card', status: 'Open', balance: 1240.55, limit: 12000, opened: daysAgoIso(300) },
-        { name: 'Chase Freedom Unlimited®', type: 'Credit card', status: 'Open', balance: 342.18, limit: 7500, opened: daysAgoIso(210) },
-        { name: 'Student loan — serviced by Navient', type: 'Installment', status: 'Closed', balance: 0, limit: 0, opened: daysAgoIso(2200) },
-      ],
-      inquiries: [
-        { name: 'Chase Card Services', date: daysAgoIso(210), type: 'Hard inquiry' },
-        { name: 'Capital One', date: daysAgoIso(190), type: 'Removed', removed: true },
-      ],
-      publicRecords: [],
-      collections: [],
-    },
-    darkWeb: [
-      { id: 'dw-1', email: 'a***@example.com', source: 'Retail data breach', foundAt: daysAgoIso(80), status: 'Monitoring' },
-      { id: 'dw-2', phone: '(212) 555-0147', source: 'Marketing list exposure', foundAt: daysAgoIso(340), status: 'Resolved' },
-    ],
-    alerts: [
-      { id: 'ca-1', date: daysAgoIso(6), title: 'Balance increased', detail: 'Sapphire Preferred balance rose $120.', read: false },
-      { id: 'ca-2', date: daysAgoIso(13), title: 'Score increased 8 points', detail: 'A card balance decreased.', read: false },
-    ],
+    goal: 0,
+    enrolledAt: '',
+    history: [],
+    factors: [],
+    changes: [],
+    report: { pulledAt: '', accounts: [], inquiries: [], publicRecords: [], collections: [] },
+    darkWeb: [],
+    alerts: [],
   };
 }
 
@@ -421,7 +371,7 @@ export function buildChaseUser() {
     investments: defaultInvestments(),
     security: defaultSecurity(),
     preferences: defaultPreferences(),
-    budgets: { Groceries: 400, Dining: 250, Travel: 600, Shopping: 350, Bills: 300, Transportation: 200, Subscriptions: 60 },
+    budgets: {},
     disputes: [],
     credit: defaultCredit(),
     home: defaultHome(),

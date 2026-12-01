@@ -229,7 +229,7 @@ export const UsersTab: React.FC<Props> = ({
       setEditAutoTx(!!selectedUser.autoTransactionsEnabled);
       setEditAddress(selectedUser.address || '');
       setEditUsername(selectedUser.username || '');
-      setEditCreditScore(String(selectedUser.credit?.score ?? 742));
+      setEditCreditScore(selectedUser.credit?.enrolled ? String(selectedUser.credit.score) : '');
     }
   }, [selectedUser]);
 

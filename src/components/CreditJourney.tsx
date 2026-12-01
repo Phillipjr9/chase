@@ -167,7 +167,34 @@ const OutlineBtn: React.FC<{ children: React.ReactNode; onClick: () => void; dis
   </button>
 );
 
+/** Shown until a real score has been recorded for the customer. */
+const CreditNotEnrolled: React.FC = () => (
+  <div className="max-w-[1240px] mx-auto px-4 sm:px-8 py-8">
+    <div className="rounded-[6px] border bg-white p-6" style={{ borderColor: LINE }}>
+      <div className="flex items-center gap-2">
+        <ShieldCheck className="w-5 h-5" style={{ color: BLUE }} />
+        <h1 className="text-[19px] font-semibold" style={{ color: INK }}>
+          Chase Credit Journey®
+        </h1>
+      </div>
+      <p className="mt-2 text-[13.5px]" style={{ color: MUTED }}>
+        No credit score is on file for this profile yet. Once a score is recorded by Chase, your
+        score history, factors, simulator and monitoring alerts appear here.
+      </p>
+      <p className="mt-2 text-[12.5px]" style={{ color: FAINT }}>
+        Checking your score never affects it.
+      </p>
+    </div>
+  </div>
+);
+
 export const CreditJourney: React.FC<Props> = ({ user, onUpdateUser }) => {
+  const credit = user.credit;
+  if (!credit?.enrolled || !(Number(credit.score) > 0)) return <CreditNotEnrolled />;
+  return <CreditJourneyProfile user={user} onUpdateUser={onUpdateUser} />;
+};
+
+const CreditJourneyProfile: React.FC<Props> = ({ user, onUpdateUser }) => {
   const credit = user.credit!;
   const [tab, setTab] = useState<Tab>('overview');
   const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);

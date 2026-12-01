@@ -2084,7 +2084,7 @@ async function handleApi(req, res, url) {
           linkedAdminRole: isSuperAdmin ? (linked?.role || null) : undefined,
           linkedAdminStatus: isSuperAdmin ? (linked?.status || null) : undefined,
           status: u.status || 'active',
-          creditScore: Number(u.credit?.score ?? u.creditScore ?? 750),
+          creditScore: u.credit?.enrolled ? Number(u.credit.score) : null,
           createdAt: u.createdAt,
           accountCount: accounts.length,
           transactionCount: accounts.reduce((n, a) => n + (a.transactions || []).length, 0),
@@ -2802,9 +2802,22 @@ async function handleApi(req, res, url) {
         const accountNumber = body.accountNumber !== undefined ? cleanText(String(body.accountNumber), 34).replace(/\s/g, '') : '';
         const accountDigits = accountNumber.replace(/\D/g, '');
         const employer = cleanText(body.employer == null ? '' : String(body.employer), 80);
+        const planNumber = (value, max) => {
+          if (value === undefined || value === null || value === '') return undefined;
+          const parsed = Number(value);
+          return isFiniteMoney(value) && parsed >= 0 && parsed <= max ? round2(parsed) : undefined;
+        };
+        const planSettings = type === '401k'
+          ? {
+              ...(planNumber(body.deferralPct, 100) !== undefined ? { deferralPct: planNumber(body.deferralPct, 100) } : {}),
+              ...(planNumber(body.matchPct, 300) !== undefined ? { matchPct: planNumber(body.matchPct, 300) } : {}),
+              ...(planNumber(body.vestingPct, 100) !== undefined ? { vestingPct: planNumber(body.vestingPct, 100) } : {}),
+            }
+          : {};
         const account = {
           id: uid(), type, name, mask: accountDigits.length >= 4 ? accountDigits.slice(-4) : mask4(), balance: round2(balance),
           ...(type === '401k' && employer ? { employer } : {}),
+          ...planSettings,
           ...(creditLimit !== undefined ? { creditLimit: round2(creditLimit) } : {}),
           ...(openedDate ? { openedDate } : {}),
           ...(routingNumber ? { routingNumber } : {}),
@@ -2868,6 +2881,25 @@ async function handleApi(req, res, url) {
           if (normalized === undefined) delete next.openedDate;
           else next.openedDate = normalized;
         }
+        for (const field of ['deferralPct', 'matchPct', 'vestingPct']) {
+          if (patch[field] === undefined) continue;
+          if (patch[field] === null || patch[field] === '') {
+            delete next[field];
+            continue;
+          }
+          const value = Number(patch[field]);
+          const max = field === 'matchPct' ? 300 : 100;
+          if (!isFiniteMoney(patch[field]) || value < 0 || value > max) {
+            return sendJson(res, 400, { error: `Invalid account ${field}.` });
+          }
+          next[field] = round2(value);
+        }
+        for (const field of ['beneficiaryName', 'beneficiaryRelationship']) {
+          if (patch[field] === undefined) continue;
+          const value = patch[field] === null ? '' : cleanText(String(patch[field]), 80);
+          if (value) next[field] = value;
+          else delete next[field];
+        }
         for (const field of ['balance', 'creditLimit', 'statementBalance', 'apr', 'monthlyPayment', 'rewardsPoints']) {
           if ((field === 'creditLimit' || field === 'statementBalance') && patch[field] === null) {
             delete next[field];
@@ -2890,6 +2922,9 @@ async function handleApi(req, res, url) {
         const updated = { ...target, accounts: accounts.map((account, i) => i === index ? next : account) };
         updateUser(updated);
         const balanceChanged = Number(existing.balance) !== Number(next.balance);
+        const employerChanged = (existing.employer || '') !== (next.employer || '');
+        const planSettingsChanged = ['deferralPct', 'matchPct', 'vestingPct', 'beneficiaryName', 'beneficiaryRelationship']
+          .some((field) => (existing[field] ?? '') !== (next[field] ?? ''));
         recordAdminAudit('Updated simulator account', {
           userId,
           username: target.username,
@@ -2898,12 +2933,17 @@ async function handleApi(req, res, url) {
           accountMask: next.mask,
           fields: Object.keys(patch),
           ...(balanceChanged ? { previousBalance: existing.balance, newBalance: next.balance } : {}),
+          ...(employerChanged ? { previousEmployer: existing.employer || null, employer: next.employer || null } : {}),
         }, {
           category: balanceChanged ? 'money' : 'accounts',
-          severity: balanceChanged ? 'high' : 'low',
+          severity: balanceChanged ? 'high' : employerChanged ? 'medium' : 'low',
           summary: balanceChanged
             ? `${auditActor} changed ${next.name} (…${next.mask}) balance for ${target.fullName} (@${target.username}) from ${formatUsdSimple(existing.balance)} to ${formatUsdSimple(next.balance)}.`
-            : `${auditActor} updated ${next.name} (…${next.mask}) settings for ${target.fullName} (@${target.username}).`,
+            : employerChanged
+              ? `${auditActor} changed the ${next.name} (…${next.mask}) plan sponsor for ${target.fullName} (@${target.username}) from ${existing.employer || 'none'} to ${next.employer || 'none'}.`
+              : planSettingsChanged
+                ? `${auditActor} updated the ${next.name} (…${next.mask}) retirement plan settings for ${target.fullName} (@${target.username}).`
+                : `${auditActor} updated ${next.name} (…${next.mask}) settings for ${target.fullName} (@${target.username}).`,
           target: { type: 'account', id: next.id, label: `${next.name} (…${next.mask}) · ${target.fullName}` },
         });
         return sendJson(res, 200, { user: publicUser(updated), account: next });
@@ -3654,14 +3694,27 @@ async function handleApi(req, res, url) {
         // scope the money moves out of it; otherwise the contribution is credited
         // straight to the plan so account-scoped 401(k) runs still produce history.
         const postRetirementContribution = (plan, checking, grossAmount, date) => {
+          const configuredDeferral = Number(plan.deferralPct);
+          const hasConfiguredDeferral = Number.isFinite(configuredDeferral) && configuredDeferral > 0;
+          const configuredMatch = Number(plan.matchPct);
+          const hasConfiguredMatch = Number.isFinite(configuredMatch) && configuredMatch >= 0;
           let deferral;
           if (grossAmount) {
-            const deferralRate = randomize ? 0.03 + Math.random() * 0.07 : 0.05;
+            const deferralRate = hasConfiguredDeferral
+              ? Math.min(1, configuredDeferral / 100)
+              : randomize
+                ? 0.03 + Math.random() * 0.07
+                : 0.05;
             deferral = roundAmount(Math.max(60, grossAmount * deferralRate));
           } else {
             // No payroll deposit in scope: accrue a cadence-scaled share of a
             // realistic annual contribution so daily backfills stay believable.
-            const annualTarget = randomize ? amountBetween(7000, 20000) : 12000;
+            const baseTarget = randomize ? amountBetween(7000, 20000) : 12000;
+            // A configured deferral rate scales the annual contribution too, so a
+            // 10% plan funds roughly twice as fast as a 5% plan on the same payroll.
+            const annualTarget = hasConfiguredDeferral
+              ? Math.max(500, baseTarget * (configuredDeferral / 5))
+              : baseTarget;
             const basis = cadence === 'daily' ? 1 / 365 : cadence === 'weekly' ? 7 / 365 : cadence === 'monthly' ? 1 / 12 : 1;
             const spread = randomize ? 0.6 + Math.random() * 0.8 : 1;
             deferral = roundAmount((annualTarget * basis * spread) / Math.max(1, perPeriod));
@@ -3689,7 +3742,11 @@ async function handleApi(req, res, url) {
             'Retirement',
             date
           );
-          const matchRate = randomize ? 0.3 + Math.random() * 0.4 : 0.5;
+          const matchRate = hasConfiguredMatch
+            ? Math.min(3, configuredMatch / 100)
+            : randomize
+              ? 0.3 + Math.random() * 0.4
+              : 0.5;
           const match = roundAmount(deferral * matchRate);
           if (match >= 1) {
             plan.balance = roundAmount(Number(plan.balance || 0) + match);
@@ -4739,6 +4796,43 @@ async function handleApi(req, res, url) {
       details: { accountName: account.name, accountMask: account.mask, merchant: transaction.description, amount: transaction.amount, disputeReason: body.reason },
     });
     return sendJson(res, 201, { user: publicUser(updated) });
+  }
+
+  if (pathname === '/api/investments/deposit' && method === 'POST') {
+    const body = await readBody(req);
+    const amount = Number(body.amount);
+    if (!isFiniteMoney(body.amount) || amount <= 0) {
+      return sendJson(res, 400, { error: 'Enter a valid amount to move.' });
+    }
+    const updated = JSON.parse(JSON.stringify(user));
+    const source = (updated.accounts || []).find((account) => account.id === body.accountId);
+    if (!source || !['checking', 'savings'].includes(source.type)) {
+      return sendJson(res, 400, { error: 'Choose a checking or savings account to move money from.' });
+    }
+    if (round2(amount) > round2(Number(source.balance || 0))) {
+      return sendJson(res, 400, { error: 'That account does not have enough available balance.' });
+    }
+    if (!updated.investments) updated.investments = defaultInvestments();
+    source.balance = round2(Number(source.balance || 0) - amount);
+    source.transactions = source.transactions || [];
+    source.transactions.push({
+      id: uid(),
+      date: new Date().toISOString(),
+      description: 'Transfer to J.P. Morgan Self-Directed Investing',
+      amount: -round2(amount),
+      category: 'Transfer',
+      status: 'posted',
+    });
+    updated.investments.cash = round2(Number(updated.investments.cash || 0) + amount);
+    updateUser(updated);
+    recordCustomerAudit('Customer funded brokerage account', {
+      category: 'money',
+      outcome: 'success',
+      severity: amount >= 10000 ? 'high' : 'low',
+      summary: `${user.fullName} (@${user.username}) moved ${formatUsdSimple(amount)} from ${source.name} (…${source.mask}) into J.P. Morgan Self-Directed Investing.`,
+      details: { fromAccount: source.name, fromMask: source.mask, amount: round2(amount) },
+    });
+    return sendJson(res, 200, { user: publicUser(updated) });
   }
 
   if (pathname === '/api/investments/trade' && method === 'POST') {

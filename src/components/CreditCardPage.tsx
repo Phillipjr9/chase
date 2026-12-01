@@ -214,7 +214,7 @@ export const CreditCardPage: React.FC<Props> = ({
   const availableCredit = Math.max(0, limit - account.balance);
   const statementBalance = account.statementBalance ?? account.balance;
   const minimumPayment = Math.max(0, Math.min(statementBalance, Math.max(35, statementBalance * 0.02)));
-  const dueDate = fmtDueDate(nextDueDate(user.home?.dueDay ?? 1));
+  const dueDate = user.home?.dueDay ? fmtDueDate(nextDueDate(user.home.dueDay)) : 'Not set';
   const benefits = useMemo(() => cardBenefits(account), [account]);
   const rule = useMemo(() => bonusRuleFor(account), [account]);
   const spent = purchases(account);

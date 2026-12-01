@@ -613,7 +613,11 @@ export const SettingsPage: React.FC<Props> = ({ user, onUpdateUser, onSignOut, i
                             <ChaseCardImage product={cardProductFor(acct.name, acct.type)} className="rounded-[4px]" />
                           </span>
                         ) : acct.type === '401k' ? (
-                          <RetirementPlanLogo size="lg" className="w-[64px] h-[40px]" />
+                          <RetirementPlanLogo
+                            size="lg"
+                            className="w-[64px] h-[40px]"
+                            employer={acct.employer}
+                          />
                         ) : (
                           <span className="w-[64px] h-[40px] rounded-[5px] bg-[#EEF3F8] flex items-center justify-center shrink-0">
                             <ChaseIcon name={iconForAccountType(acct.type)} size={22} />

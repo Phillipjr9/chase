@@ -26,6 +26,16 @@ export interface Account {
   creditLimit?: number;
   /** 401(k) plan sponsor / employer (retirement accounts only). */
   employer?: string;
+  /** 401(k) employee deferral as a percentage of gross pay. */
+  deferralPct?: number;
+  /** 401(k) employer match as a percentage of the employee deferral. */
+  matchPct?: number;
+  /** Vested share of employer contributions, as a percentage. */
+  vestingPct?: number;
+  /** Named 401(k) beneficiary. */
+  beneficiaryName?: string;
+  /** Relationship of the named beneficiary to the account holder. */
+  beneficiaryRelationship?: string;
   /** Balance shown on the most recent card statement. */
   statementBalance?: number;
   rewardsPoints?: number;
@@ -193,6 +203,8 @@ export interface CreditSimulation {
 }
 
 export interface CreditProfile {
+  /** True once a real score has been recorded for this customer. */
+  enrolled?: boolean;
   score: number;
   bureau: string;
   model: string;
@@ -463,23 +475,9 @@ export function fmtDueDate(iso: string): string {
   });
 }
 
-function daysAgoIso(n: number): string {
-  const d = new Date();
-  d.setDate(d.getDate() - n);
-  return d.toISOString();
-}
-
 export function defaultInvestments(): InvestmentPortfolio {
-  return {
-    accountMask: '7192',
-    cash: 2450.0,
-    holdings: [
-      { symbol: 'VOO', name: 'Vanguard S&P 500 ETF', shares: 24, avgCost: 492.10, price: 548.20 },
-      { symbol: 'JPM', name: 'JPMorgan Chase & Co.', shares: 30, avgCost: 218.40, price: 264.50 },
-      { symbol: 'AAPL', name: 'Apple Inc.', shares: 18, avgCost: 196.00, price: 229.40 },
-      { symbol: 'JEPI', name: 'JPMorgan Equity Premium Income ETF', shares: 65, avgCost: 56.10, price: 58.90 },
-    ],
-  };
+  /* Starts empty — positions and cash only appear once real money is moved in. */
+  return { accountMask: '', cash: 0, holdings: [] };
 }
 
 export function defaultSecurity(): SecuritySettings {
@@ -492,63 +490,20 @@ export function defaultSecurity(): SecuritySettings {
 }
 
 export function defaultCredit(): CreditProfile {
-  const history = [
-    { weeksAgo: 11, score: 764 },
-    { weeksAgo: 10, score: 767 },
-    { weeksAgo: 9, score: 765 },
-    { weeksAgo: 8, score: 770 },
-    { weeksAgo: 7, score: 772 },
-    { weeksAgo: 6, score: 771 },
-    { weeksAgo: 5, score: 775 },
-    { weeksAgo: 4, score: 778 },
-    { weeksAgo: 3, score: 776 },
-    { weeksAgo: 2, score: 780 },
-    { weeksAgo: 1, score: 788 },
-    { weeksAgo: 0, score: 782 },
-  ];
+  /* Nothing is enrolled until a super admin records a real score. */
   return {
-    score: 782,
+    enrolled: false,
+    score: 0,
     bureau: 'Experian',
     model: 'VantageScore® 3.0',
-    goal: 800,
-    enrolledAt: daysAgoIso(140),
-    history,
-    factors: [
-      { id: 'payment-history', label: 'Payment history', status: 'good', weight: 'Extremely influential', detail: 'No late payments appear in this sample credit file.' },
-      { id: 'credit-utilization', label: 'Credit utilization', status: 'good', weight: 'Highly influential', detail: 'Reported revolving utilization is about 8%.' },
-      { id: 'balances', label: 'Balances', status: 'fair', weight: 'Moderately influential', detail: 'Reported card balances increased $120 since the prior update.' },
-      { id: 'credit-history', label: 'Credit history', status: 'good', weight: 'Highly influential', detail: 'Your oldest reported account is about 6 years old.' },
-      { id: 'credit-checks', label: 'Recent credit behavior', status: 'good', weight: 'Less influential', detail: '1 hard inquiry in the past 12 months; none in the past 6 months.' },
-      { id: 'available-credit', label: 'Available credit', status: 'good', weight: 'Less influential', detail: '$17,917 available across 2 open cards in this sample file.' },
-    ],
-    changes: [
-      { id: 'chg-latest', date: daysAgoIso(6), delta: -6, reason: 'Card balance increased by $120 this week.' },
-      { id: 'chg-prev', date: daysAgoIso(13), delta: 8, reason: 'Your Target balance decreased by $89.99.' },
-      { id: 'chg-prior', date: daysAgoIso(20), delta: 2, reason: 'On-time payment reported by Chase.' },
-    ],
-    report: {
-      pulledAt: daysAgoIso(3),
-      accounts: [
-        { name: 'Chase Sapphire Preferred®', type: 'Credit card', status: 'Open', balance: 1240.55, limit: 12000, opened: daysAgoIso(300) },
-        { name: 'Chase Freedom Unlimited®', type: 'Credit card', status: 'Open', balance: 342.18, limit: 7500, opened: daysAgoIso(210) },
-        { name: 'Student loan — serviced by Navient', type: 'Installment', status: 'Closed', balance: 0, limit: 0, opened: daysAgoIso(2200) },
-      ],
-      inquiries: [
-        { name: 'Chase Card Services', date: daysAgoIso(210), type: 'Hard inquiry' },
-        { name: 'Capital One', date: daysAgoIso(190), type: 'Removed', removed: true },
-      ],
-      publicRecords: [],
-      collections: [],
-    },
-    darkWeb: [
-      { id: 'dw-1', email: 'a***@example.com', source: 'Retail data breach', foundAt: daysAgoIso(80), status: 'Monitoring' },
-      { id: 'dw-2', phone: '(212) 555-0147', source: 'Marketing list exposure', foundAt: daysAgoIso(340), status: 'Resolved' },
-    ],
-    alerts: [
-      { id: 'ca-1', date: daysAgoIso(6), title: 'Balance increased', detail: 'Sapphire Preferred balance rose $120.', read: false },
-      { id: 'ca-2', date: daysAgoIso(13), title: 'Score increased 8 points', detail: 'A card balance decreased.', read: false },
-    ],
-    simulations: [],
+    goal: 0,
+    enrolledAt: '',
+    history: [],
+    factors: [],
+    changes: [],
+    report: { pulledAt: '', accounts: [], inquiries: [], publicRecords: [], collections: [] },
+    darkWeb: [],
+    alerts: [],
   };
 }
 
@@ -576,15 +531,8 @@ export function defaultPreferences(): UserPreferences {
 }
 
 export function defaultBudgets(): Record<string, number> {
-  return {
-    Groceries: 400,
-    Dining: 250,
-    Travel: 600,
-    Shopping: 350,
-    Bills: 300,
-    Transportation: 200,
-    Subscriptions: 60,
-  };
+  /* No invented budget lines: categories come from real spending or user input. */
+  return {};
 }
 
 /* ------------------------------ API client -------------------------------- */
@@ -1481,6 +1429,39 @@ export async function disputeTransaction(
     createdAt: new Date().toISOString(),
   });
   transaction.disputedAt = new Date().toISOString();
+  persistUser(updated);
+  return updated;
+}
+
+export async function depositToInvestments(accountId: string, amount: number): Promise<User> {
+  if (await detectApi()) {
+    const data = await apiFetch('/api/investments/deposit', {
+      method: 'POST',
+      body: JSON.stringify({ accountId, amount }),
+    });
+    return hydrateDefaults(data.user as User);
+  }
+  const updated: User = JSON.parse(JSON.stringify(requireLocalUser()));
+  const source = (updated.accounts || []).find((account) => account.id === accountId);
+  if (!source || !['checking', 'savings'].includes(source.type)) {
+    throw new Error('Choose a checking or savings account to move money from.');
+  }
+  if (!Number.isFinite(amount) || amount <= 0) throw new Error('Enter a valid amount to move.');
+  if (amount > Number(source.balance || 0)) {
+    throw new Error('That account does not have enough available balance.');
+  }
+  if (!updated.investments) updated.investments = defaultInvestments();
+  source.balance = round2(Number(source.balance || 0) - amount);
+  source.transactions = source.transactions || [];
+  source.transactions.push({
+    id: uid(),
+    date: new Date().toISOString(),
+    description: 'Transfer to J.P. Morgan Self-Directed Investing',
+    amount: -round2(amount),
+    category: 'Transfer',
+    status: 'posted',
+  });
+  updated.investments.cash = round2(Number(updated.investments.cash || 0) + amount);
   persistUser(updated);
   return updated;
 }
