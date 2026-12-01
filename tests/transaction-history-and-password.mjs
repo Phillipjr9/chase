@@ -140,6 +140,37 @@ assert.equal(genCardOnly.user.accounts.find((a) => a.id === savings.id).transact
 assert.equal(genCardOnly.user.accounts.find((a) => a.id === personalChecking.id).transactions.length, chk1CountBefore, 'checking must be untouched when targeting card');
 assert.ok(genCardOnly.user.accounts.find((a) => a.id === card.id).transactions.some((t) => t.date.startsWith('2021-')), 'card must receive 2021 transactions');
 
+// 3b. Long backfills are not capped at 2,500 events, dates stay inside the range
+// and nothing is ever dated in the future.
+const todayIso = new Date().toISOString().slice(0, 10);
+const longStart = '2014-01-01';
+const longRun = await api(`/api/admin/users/${createdUser.id}/generate-transactions`, {
+  token: root,
+  body: { startDate: longStart, endDate: todayIso, cadence: 'daily', perPeriod: 1, randomize: true },
+});
+assert.ok(longRun.eventsGenerated > 3000, `Expected an uncapped long backfill (>3000 events), got ${longRun.eventsGenerated}`);
+for (const acc of longRun.user.accounts) {
+  assertSortedDesc(acc.transactions, `after long backfill ${acc.name}`);
+  for (const tx of acc.transactions) {
+    const day = tx.date.slice(0, 10);
+    assert.ok(day >= longStart && day <= todayIso, `Expected long backfill date within ${longStart}..${todayIso}, got ${tx.date}`);
+    assert.ok(Date.parse(tx.date) <= Date.now() + 1000, `Generated a future-dated entry: ${tx.date}`);
+  }
+}
+
+// 3c. Randomised runs of the same window produce different ledgers.
+const randomStart = new Date(Date.now() - 60 * 86400000).toISOString().slice(0, 10);
+const randomisedRun = () =>
+  api(`/api/admin/users/${createdUser.id}/generate-transactions`, {
+    token: root,
+    body: { startDate: randomStart, endDate: todayIso, cadence: 'weekly', perPeriod: 2, randomize: true },
+  });
+const stampsOf = (user) => user.accounts.flatMap((acc) => acc.transactions).map((tx) => tx.date).join(',');
+const randomA = await randomisedRun();
+const randomB = await randomisedRun();
+assert.notEqual(stampsOf(randomA.user), stampsOf(randomB.user), 'randomised runs should not repeat the same ledger');
+
+
 // 4. Manually inserting an OLDER and a NEWER transaction via admin ledger maintains newest-first ordering
 const manualOld = await api(`/api/admin/users/${createdUser.id}/transactions`, {
   token: root,
@@ -150,12 +181,20 @@ const manualOld = await api(`/api/admin/users/${createdUser.id}/transactions`, {
       description: 'Legacy Opening Transfer',
       amount: 5000,
       category: 'Transfer',
-      date: '2016-06-01T12:00:00.000Z',
+      date: '2001-06-01T12:00:00.000Z',
       status: 'posted',
     },
   },
 });
 assertSortedDesc(manualOld.user.accounts.find((a) => a.id === personalChecking.id).transactions, 'after manual old tx');
+
+// Generated history now runs through the present day, so derive the "newer"
+// timestamps from the ledger instead of hardcoding a date that goes stale.
+const latestLedgerIso = manualOld.user.accounts
+  .flatMap((account) => account.transactions)
+  .reduce((max, tx) => (tx.date > max ? tx.date : max), '');
+const newestManualIso = new Date(Math.max(Date.parse(latestLedgerIso), Date.now()) + 86400000).toISOString();
+const editedManualIso = new Date(Date.parse(newestManualIso) + 86400000).toISOString();
 
 const manualNew = await api(`/api/admin/users/${createdUser.id}/transactions`, {
   token: root,
@@ -166,7 +205,7 @@ const manualNew = await api(`/api/admin/users/${createdUser.id}/transactions`, {
       description: 'Recent Payroll Deposit',
       amount: 12000,
       category: 'Income',
-      date: '2026-10-20T12:00:00.000Z',
+      date: newestManualIso,
       status: 'posted',
     },
   },
@@ -181,7 +220,7 @@ await api(`/api/admin/users/${createdUser.id}/transactions/${manualOld.transacti
   token: root,
   method: 'PUT',
   body: {
-    transaction: { date: '2026-10-25T12:00:00.000Z' },
+    transaction: { date: editedManualIso },
   },
 });
 const afterEdit = (await api(`/api/admin/users/${createdUser.id}`, { token: root })).user;

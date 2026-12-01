@@ -87,6 +87,14 @@ const INK = '#131313';
 const MUTED = '#5C5C5C';
 const LINE = '#E4E6E8';
 
+/* The JSON record studio is pretty-printed for normal records, but a customer
+ * with a large backfilled ledger (tens of thousands of rows) is stringified
+ * compactly so opening or regenerating history cannot wedge the console. */
+const countUserTransactions = (user: User) =>
+  (user.accounts || []).reduce((sum, account) => sum + (account.transactions?.length || 0), 0);
+const stringifyUserJson = (user: User) =>
+  JSON.stringify(user, null, countUserTransactions(user) > 1500 ? 0 : 2);
+
 export const AdminPage: React.FC<{
   initialToken?: string;
   initialAdmin?: { username: string; label: string; role?: 'admin' | 'auditor'; isSuperAdmin?: boolean; linkedUserId?: string | null } | null;
@@ -233,7 +241,7 @@ export const AdminPage: React.FC<{
         activeToken
       );
       setSelectedUser(result.user);
-      setUserJson(JSON.stringify(result.user, null, 2));
+      setUserJson(stringifyUserJson(result.user));
       setQuickAcctId(result.user.accounts?.[0]?.id || '');
       return result.user;
     },
@@ -370,7 +378,7 @@ export const AdminPage: React.FC<{
           ).catch(() => null);
           if (!mountedRef.current || authSeqRef.current !== seq || !selectedRes) return;
           setSelectedUser(selectedRes.user);
-          setUserJson(JSON.stringify(selectedRes.user, null, 2));
+          setUserJson(stringifyUserJson(selectedRes.user));
           setQuickAcctId(selectedRes.user.accounts?.[0]?.id || '');
         } else {
           setSelectedUser(null);
@@ -594,7 +602,7 @@ export const AdminPage: React.FC<{
 
   const acceptUpdatedUser = async (updated: User, successMsg: string) => {
     setSelectedUser(updated);
-    setUserJson(JSON.stringify(updated, null, 2));
+    setUserJson(stringifyUserJson(updated));
     await loadData();
     notify('success', successMsg);
   };
@@ -668,7 +676,7 @@ export const AdminPage: React.FC<{
       );
       if (selectedUser?.id === userId) {
         setSelectedUser(res.user);
-        setUserJson(JSON.stringify(res.user, null, 2));
+        setUserJson(stringifyUserJson(res.user));
       }
       await loadData();
       notify('success', 'Updated customer staff assignment.');
@@ -839,6 +847,7 @@ export const AdminPage: React.FC<{
     cadence: 'daily' | 'weekly' | 'monthly' | 'yearly';
     perPeriod: number;
     accountId?: string | null;
+    randomize?: boolean;
   }) => {
     if (!selectedUser) return;
     setBusy(true);
@@ -1050,7 +1059,7 @@ export const AdminPage: React.FC<{
       );
       if (selectedUser?.id === userId) {
         setSelectedUser(res.user);
-        setUserJson(JSON.stringify(res.user, null, 2));
+        setUserJson(stringifyUserJson(res.user));
       }
       await loadData();
       notify('success', 'Ledger entry updated & balance adjusted by delta.');
@@ -1072,7 +1081,7 @@ export const AdminPage: React.FC<{
       );
       if (selectedUser?.id === userId) {
         setSelectedUser(res.user);
-        setUserJson(JSON.stringify(res.user, null, 2));
+        setUserJson(stringifyUserJson(res.user));
       }
       await loadData();
       notify('success', 'Ledger entry deleted & amount reversed from balance.');
@@ -1314,7 +1323,7 @@ export const AdminPage: React.FC<{
       );
       if (selectedUser?.id === userId) {
         setSelectedUser(res.user);
-        setUserJson(JSON.stringify(res.user, null, 2));
+        setUserJson(stringifyUserJson(res.user));
       }
       await loadData();
       notify('success', `Dispute marked ${status}.`);
@@ -1336,7 +1345,7 @@ export const AdminPage: React.FC<{
       );
       if (selectedUser?.id === userId) {
         setSelectedUser(res.user);
-        setUserJson(JSON.stringify(res.user, null, 2));
+        setUserJson(stringifyUserJson(res.user));
       }
       await loadData();
       notify('success', 'Simulated card-credit refund posted & dispute resolved.');
@@ -1366,7 +1375,7 @@ export const AdminPage: React.FC<{
       });
       if (res.user && selectedUser?.id === res.user.id) {
         setSelectedUser(res.user);
-        setUserJson(JSON.stringify(res.user, null, 2));
+        setUserJson(stringifyUserJson(res.user));
       } else if (selectedUser) {
         await loadSelectedUser(selectedUser.id).catch(() => undefined);
       }
@@ -1398,7 +1407,7 @@ export const AdminPage: React.FC<{
       });
       if (res.user && selectedUser?.id === res.user.id) {
         setSelectedUser(res.user);
-        setUserJson(JSON.stringify(res.user, null, 2));
+        setUserJson(stringifyUserJson(res.user));
       } else if (selectedUser) {
         await loadSelectedUser(selectedUser.id).catch(() => undefined);
       }
@@ -1427,7 +1436,7 @@ export const AdminPage: React.FC<{
       );
       if (selectedUser?.id === userId) {
         setSelectedUser(res.user);
-        setUserJson(JSON.stringify(res.user, null, 2));
+        setUserJson(stringifyUserJson(res.user));
       }
       await loadData();
       notify('success', 'Secure advisor message delivered to customer inbox.');
@@ -1446,7 +1455,7 @@ export const AdminPage: React.FC<{
       );
       if (selectedUser?.id === userId) {
         setSelectedUser(res.user);
-        setUserJson(JSON.stringify(res.user, null, 2));
+        setUserJson(stringifyUserJson(res.user));
       }
       await loadData();
     } catch {
@@ -1471,7 +1480,7 @@ export const AdminPage: React.FC<{
       );
       if (selectedUser?.id === userId) {
         setSelectedUser(res.user);
-        setUserJson(JSON.stringify(res.user, null, 2));
+        setUserJson(stringifyUserJson(res.user));
       }
       await loadData();
       notify(

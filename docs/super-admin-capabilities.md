@@ -143,13 +143,14 @@ Root is the only role with **no `ownerAdminId` filter**. Everything a limited ad
 ### 5.3 Activity generation
 `POST /api/admin/users/:id/generate-transactions`
 
-- Generate realistic ledger history over a chosen date range (ending today or earlier).
+- Generate realistic ledger history from any start date through **present day** (or an earlier cutoff). Dates are calendar-accurate: monthly/yearly runs keep the original day-of-month (a Jan 31 start still lands on the 31st, or the last day of short months) instead of drifting, and nothing is ever dated in the future — entries for today are clamped to the current time.
 - **Cadence:** daily, weekly, monthly, or yearly.
 - **Density:** 1–5 events per period.
 - **Scope:** all accounts or a single selected account.
-- **Hard cap:** 2,500 generated events per run.
+- **No 2,500-event cap:** long backfills (years of daily history) are supported. A 250,000-event safety ceiling per run exists only to protect the server from a single runaway request.
+- **Randomise option** (default on): jitters timing inside each period, rotates the accounts used, reshuffles the event mix, and varies merchants/amounts so repeated runs of the same range produce different, non-repetitive history. Turn it off for a steady, evenly spaced pattern.
 - Realistic behavior: purchases on cards and checking, direct deposits, checking→savings transfers, card payments, and (monthly) loan payments. Generated rows are flagged as simulated (and labeled as such in the ledger and CSV exports).
-- Respects each account's opening date and available credit / balance.
+- Respects each account's opening date and available credit / balance, and times stay mid-day UTC so the rendered calendar date does not slide between timezones.
 
 ---
 
@@ -383,7 +384,7 @@ What the Super Administrator **cannot** do — by design:
 - **Cannot reset the environment** while linked staff accounts exist.
 - **Cannot restore or delete without typed confirmation phrases** (`RESTORE SIMULATOR BACKUP`, `RESET SIMULATOR`, `DELETE SELECTED USERS`, `DELETE SELECTED ACCOUNTS`).
 - **Cannot import a backup that collides with the root username or `__root__` id.**
-- **Cannot exceed hard caps** — 5,000 customers per backup, 500 staff accounts per restore, 100 rows per bulk action, 2,500 generated events per run, 25 saved replies, 5,000 audit rows, 24-hour audit pagination limit of 5,000 per request.
+- **Cannot exceed hard caps** — 5,000 customers per backup, 500 staff accounts per restore, 100 rows per bulk action, 250,000 generated events per run (safety ceiling, not a history limit), 25 saved replies, 5,000 audit rows, 24-hour audit pagination limit of 5,000 per request.
 - **Cannot bypass audits** — every mutation is recorded server-side before it is reported as successful.
 - **Cannot keep sessions alive across credential changes** — role, status, username, and password changes invalidate sessions; a linked staff password reset also signs out the customer side.
 

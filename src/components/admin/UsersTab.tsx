@@ -90,6 +90,7 @@ interface Props {
     cadence: 'daily' | 'weekly' | 'monthly' | 'yearly';
     perPeriod: number;
     accountId?: string | null;
+    randomize?: boolean;
   }) => Promise<void>;
   onImpersonate: () => void;
   onNavigate: (tab: AdminTab) => void;
@@ -156,6 +157,8 @@ export const UsersTab: React.FC<Props> = ({
   const [activityCadence, setActivityCadence] = useState<'daily' | 'weekly' | 'monthly' | 'yearly'>('weekly');
   const [perPeriod, setPerPeriod] = useState('2');
   const [activityAccountId, setActivityAccountId] = useState<string>('all');
+  const [throughToday, setThroughToday] = useState(true);
+  const [randomizeHistory, setRandomizeHistory] = useState(true);
   const [studioMode, setStudioMode] = useState<'quick' | 'json'>('quick');
 
   // Quick profile edit local fields synced from selectedUser
@@ -306,6 +309,31 @@ export const UsersTab: React.FC<Props> = ({
   };
 
   const minPasswordLength = isLinkedAdmin ? 10 : 8;
+
+  // Generator date maths — the end date either tracks the present day or is the
+  // operator's chosen cutoff; either way nothing is ever dated in the future.
+  const todayIso = inputDate(0);
+  const effectiveEndDate = throughToday ? todayIso : activityEnd;
+  const estimatedEvents = (() => {
+    const per = Math.max(1, Math.min(5, Number(perPeriod) || 1));
+    if (!activityStart || !effectiveEndDate || activityStart > effectiveEndDate) return 0;
+    const startMs = Date.parse(`${activityStart}T00:00:00Z`);
+    const endMs = Date.parse(`${effectiveEndDate}T00:00:00Z`);
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) return 0;
+    const days = Math.round((endMs - startMs) / 86_400_000) + 1;
+    if (days <= 0) return 0;
+    let periodCount = 0;
+    if (activityCadence === 'daily') periodCount = days;
+    else if (activityCadence === 'weekly') periodCount = Math.ceil(days / 7);
+    else if (activityCadence === 'monthly') {
+      const s = new Date(startMs);
+      const e = new Date(endMs);
+      periodCount = (e.getUTCFullYear() - s.getUTCFullYear()) * 12 + (e.getUTCMonth() - s.getUTCMonth()) + 1;
+    } else {
+      periodCount = new Date(endMs).getUTCFullYear() - new Date(startMs).getUTCFullYear() + 1;
+    }
+    return Math.max(0, periodCount) * per;
+  })();
 
   return (
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
@@ -754,7 +782,7 @@ export const UsersTab: React.FC<Props> = ({
             <Card className="p-5">
               <CardHeader
                 title="Ledger History Generator"
-                subtitle="Synthesize realistic payroll deposits, merchant card purchases, transfers, interest & loan payments across any date range"
+                subtitle="Backfill payroll deposits, card purchases, transfers, interest & loan payments from any start date through today — unlimited range, no future-dated entries"
               />
               {selectedUser.accounts.length === 0 && (
                 <p className="mt-3 text-sm text-amber-700">Create an account for this customer in Accounts &amp; cards before generating transactions.</p>
@@ -772,12 +800,14 @@ export const UsersTab: React.FC<Props> = ({
                 </label>
                 <label className="block">
                   <span className="block text-[11px] font-medium text-gray-600 dark:text-gray-300 mb-1">
-                    End Date
+                    End Date{throughToday ? ' (present day)' : ''}
                   </span>
                   <TextInput
                     type="date"
-                    value={activityEnd}
-                    onChange={(e) => setActivityEnd(e.target.value)}
+                    value={throughToday ? todayIso : activityEnd}
+                    max={todayIso}
+                    disabled={throughToday}
+                    onChange={(e) => setActivityEnd(e.target.value > todayIso ? todayIso : e.target.value)}
                   />
                 </label>
                 <label className="block">
@@ -827,20 +857,49 @@ export const UsersTab: React.FC<Props> = ({
                 </label>
                 <Btn
                   variant="primary"
-                  disabled={busy || isReadOnly || !canGenerateActivity || selectedUser.accounts.length === 0}
+                  disabled={
+                    busy ||
+                    isReadOnly ||
+                    !canGenerateActivity ||
+                    selectedUser.accounts.length === 0 ||
+                    estimatedEvents === 0
+                  }
                   onClick={() =>
                     void onGenerateHistory({
                       startDate: activityStart,
-                      endDate: activityEnd,
+                      // Re-read the clock at click time so "present day" is always today.
+                      endDate: throughToday ? inputDate(0) : activityEnd,
                       cadence: activityCadence,
                       perPeriod: Number(perPeriod) || 1,
                       accountId: activityAccountId === 'all' ? null : activityAccountId,
+                      randomize: randomizeHistory,
                     })
                   }
                 >
                   <Sparkles className="w-4 h-4" />
                   Generate
                 </Btn>
+              </div>
+
+              <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2">
+                <label className="inline-flex items-center gap-2 text-[12px] text-gray-600 dark:text-gray-300 cursor-pointer">
+                  <Checkbox checked={throughToday} onChange={(e) => setThroughToday(e.target.checked)} />
+                  Through present day ({fmtDateShort(todayIso)})
+                </label>
+                <label className="inline-flex items-center gap-2 text-[12px] text-gray-600 dark:text-gray-300 cursor-pointer">
+                  <Checkbox checked={randomizeHistory} onChange={(e) => setRandomizeHistory(e.target.checked)} />
+                  Randomise timing, amounts &amp; merchants
+                </label>
+                <span className="text-[11.5px] text-gray-500 dark:text-gray-400 tabular-nums">
+                  {estimatedEvents === 0
+                    ? 'Pick a start date on or before the end date.'
+                    : `≈ ${estimatedEvents.toLocaleString()} events from ${fmtDateShort(activityStart)} to ${fmtDateShort(effectiveEndDate)}`}
+                </span>
+                {estimatedEvents > 25000 && (
+                  <span className="text-[11.5px] font-medium text-amber-700 dark:text-amber-400">
+                    Large backfill — this can take a few seconds.
+                  </span>
+                )}
               </div>
               {!canGenerateActivity && (
                 <p className="mt-3 text-[12px] text-amber-700 dark:text-amber-400">
