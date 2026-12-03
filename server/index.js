@@ -123,6 +123,12 @@ function syncRuntimeEnv(env) {
     'CHASE_ADMIN_USERNAME',
     'CHASE_ADMIN_PASSWORD',
     'ADMIN_SESSION_SECRET',
+    'DATABASE_URL',
+    'POSTGRES_URL',
+    'POSTGRES_URL_NON_POOLING',
+    'POSTGRES_PRISMA_URL',
+    'CHASE_STATE_ROW_ID',
+    'CHASE_NEON_SQL_URL',
     'SUPABASE_URL',
     'VITE_SUPABASE_URL',
     'SUPABASE_SERVICE_ROLE_KEY',
@@ -453,14 +459,51 @@ function parseCoverageInput(body, selfId) {
   return { away, coverageAdminId };
 }
 
+function linkedStaffForUser(user) {
+  if (!user?.id) return null;
+  const linked = findAdminByLinkedUserId(user.id);
+  return linked && linked.status === 'active' ? linked : null;
+}
+
 function isAssignedSupportOwner(user, operator, isRootAdmin) {
   if (!user) return false;
+  const linked = linkedStaffForUser(user);
+  if (linked) {
+    // Personal customer login of a staff member: that person is Support on /admin
+    // and the customer on the user dashboard. Super Admin only watches silently.
+    return Boolean(operator?.id && operator.id === linked.id);
+  }
   if (user.ownerAdminId) {
     if (operator?.id && user.ownerAdminId === operator.id) return true;
     if (operatorCoversUser(user, operator)) return true;
     return false;
   }
   return Boolean(isRootAdmin);
+}
+
+function createdCustomerIdsFor(actorUsername) {
+  const needle = String(actorUsername || '').trim().toLowerCase();
+  if (!needle) return new Set();
+  const ids = new Set();
+  for (const entry of getAuditLog(5000)) {
+    if (entry.action !== 'Created simulator user') continue;
+    if (String(entry.actor || '').trim().toLowerCase() !== needle) continue;
+    const details = entry.details && typeof entry.details === 'object' ? entry.details : {};
+    const userId = details.userId || entry.target?.id;
+    if (typeof userId === 'string' && userId) ids.add(userId);
+  }
+  return ids;
+}
+
+function claimCustomersCreatedBy(operator, actorUsername) {
+  if (!operator?.id) return;
+  const created = createdCustomerIdsFor(actorUsername);
+  if (!created.size) return;
+  const linkedIds = new Set(listAdminAccounts().map((a) => a.linkedUserId).filter(Boolean));
+  for (const user of findAllUsers()) {
+    if (!created.has(user.id) || user.ownerAdminId || linkedIds.has(user.id)) continue;
+    updateUser({ ...user, ownerAdminId: operator.id });
+  }
 }
 
 function unreadCustomerMessages(user, asOwner) {
@@ -1412,6 +1455,9 @@ async function handleApi(req, res, url) {
     const canOverdraft = hasSuperPrivilege('overdraft');
     const canSeeAllCustomers = hasSuperPrivilege('allCustomers');
     const canSeeFullAudit = hasSuperPrivilege('fullAudit');
+    if (!isRoot && operator?.id && !canSeeAllCustomers) {
+      claimCustomersCreatedBy(operator, auditActor);
+    }
     /* Super Administrator access is handed out by the environment root alone. A staff account with full
      * access can do everything the root can do, but it can never mint, change, or hand over Super
      * Administrator access — and it cannot manage any account that holds it. */
@@ -1462,7 +1508,11 @@ async function handleApi(req, res, url) {
     );
     const visibleUsers = () => canSeeAllCustomers
       ? findAllUsers()
-      : findAllUsers().filter((u) => u.ownerAdminId === operator.id || coveringOwnerIds.has(u.ownerAdminId));
+      : findAllUsers().filter((u) =>
+          u.ownerAdminId === operator.id
+          || coveringOwnerIds.has(u.ownerAdminId)
+          || (operator.linkedUserId && u.id === operator.linkedUserId)
+        );
     if (!isSuperAdmin) {
       const logPermissionBlock = (actionName, reasonText, extraDetails = {}, severityLevel = 'medium') =>
         auditAdmin(actionName, { endpoint: pathname, method, ...extraDetails }, auditActor, {
@@ -1507,13 +1557,14 @@ async function handleApi(req, res, url) {
         (pathname === '/api/admin/admins' && method !== 'GET');
       if (ownRoute) {
         const target = findUserById(decodeURIComponent(ownRoute[1]));
+        const isOwnLinkedProfile = Boolean(operator?.linkedUserId && target?.id === operator.linkedUserId);
         const isSelfFundingRoute =
-          Boolean(operator?.linkedUserId && target?.id === operator.linkedUserId) &&
+          isOwnLinkedProfile &&
           (
             (method === 'GET' && pathname === `/api/admin/users/${ownRoute[1]}`) ||
             /^\/api\/admin\/users\/[^/]+\/accounts(?:\/|$)/.test(pathname)
           );
-        if (!target || (!canSeeAllCustomers && target.ownerAdminId !== operator?.id && !isSelfFundingRoute && !operatorCoversUser(target, operator))) {
+        if (!target || (!canSeeAllCustomers && target.ownerAdminId !== operator?.id && !isOwnLinkedProfile && !isSelfFundingRoute && !operatorCoversUser(target, operator))) {
           if (target) {
             logPermissionBlock(
               'Blocked cross-tenant customer access',
@@ -2813,10 +2864,17 @@ async function handleApi(req, res, url) {
 
     if (pathname === '/api/admin/messages' && method === 'GET') {
       const staffById = new Map(listAdminAccounts().map((a) => [a.id, a]));
+      const linkedByUserId = new Map(
+        listAdminAccounts().filter((a) => a.linkedUserId && a.status === 'active').map((a) => [a.linkedUserId, a])
+      );
       const threads = visibleUsers().map((u) => {
         const msgs = Array.isArray(u.messages) ? u.messages : [];
-        const asOwner = isAssignedSupportOwner(u, operator, isRoot);
+        const linked = linkedByUserId.get(u.id) || null;
+        const asOwner = linked
+          ? Boolean(operator?.id && operator.id === linked.id)
+          : isAssignedSupportOwner(u, operator, isRoot);
         const owner = u.ownerAdminId ? staffById.get(u.ownerAdminId) : null;
+        const deskAdmin = linked || owner;
         return {
           userId: u.id,
           username: u.username,
@@ -2828,9 +2886,12 @@ async function handleApi(req, res, url) {
           lastMessageAt: msgs[0]?.createdAt || u.createdAt,
           messages: msgs.map(publicMessage),
           supportStatus: u.supportStatus || 'open',
-          ownerAdminId: u.ownerAdminId || null,
-          ownerName: owner ? owner.fullName : (u.ownerAdminId ? 'Staff member' : 'Super Administrator'),
+          ownerAdminId: linked ? linked.id : (u.ownerAdminId || null),
+          ownerName: deskAdmin ? deskAdmin.fullName : (u.ownerAdminId ? 'Staff member' : 'Super Administrator'),
           covering: operatorCoversUser(u, operator),
+          ownProfile: Boolean(linked),
+          linkedAdminId: linked?.id || null,
+          linkedAdminName: linked?.fullName || null,
         };
       }).sort((a, b) => {
         if (b.unreadForAdmin !== a.unreadForAdmin) return b.unreadForAdmin - a.unreadForAdmin;
@@ -3124,7 +3185,11 @@ async function handleApi(req, res, url) {
       if (fullName.length < 2 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return sendJson(res, 400, { error: 'Enter a full name and valid email address.' });
       if (findAdminByUsername(username) || findAllUsers().some((u) => u.username.toLowerCase() === username.toLowerCase())) return sendJson(res, 409, { error: 'That username is already in use.' });
       const canAssignOwners = hasSuperPrivilege('assignOwners');
-      let ownerAdminId = canAssignOwners ? null : operator.id;
+      /* Limited staff always keep the customers they create. Filing a new profile under
+       * Super Administrator (ownerAdminId null) is only the default for the root / global-scope
+       * operators. Otherwise Messages would show the chat to Super Admin and hide it from the
+       * desk that actually opened the account. */
+      let ownerAdminId = (isRoot || canSeeAllCustomers) ? null : operator.id;
       if (canAssignOwners && body.ownerAdminId !== undefined && body.ownerAdminId !== null && body.ownerAdminId !== '') {
         const assigned = listAdminAccounts().find(a => a.id === String(body.ownerAdminId) && a.status === 'active' && ['admin', 'auditor'].includes(a.role));
         if (!assigned) return sendJson(res, 400, { error: 'Select an active administrator or auditor as owner.' });
@@ -6078,8 +6143,9 @@ async function handleApi(req, res, url) {
   }
 
   if (pathname === '/api/messages' && method === 'GET') {
-    const ownerRecord = user.ownerAdminId ? findStaffById(user.ownerAdminId) : null;
-    const cover = coverageAdminFor(ownerRecord);
+    const linkedDesk = linkedStaffForUser(user);
+    const ownerRecord = linkedDesk || (user.ownerAdminId ? findStaffById(user.ownerAdminId) : null);
+    const cover = linkedDesk ? null : coverageAdminFor(ownerRecord);
     const desk = cover || (ownerRecord && ownerRecord.status === 'active' && ownerRecord.away !== true ? ownerRecord : null);
     const ownerContact = formatSupportContactOrNull(desk?.supportContact);
     const rootContact = formatSupportContactOrNull(getSimulatorSettings().rootSupportContact);

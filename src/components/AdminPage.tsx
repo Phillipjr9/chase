@@ -720,6 +720,7 @@ export const AdminPage: React.FC<{
       await loadSelectedUser(id);
       if (targetTab) setTab(targetTab);
     } catch (err) {
+      if (targetTab === 'messages') setTab('messages');
       notify('error', err instanceof Error ? err.message : 'Could not load customer profile.');
     } finally {
       setBusy(false);
@@ -3009,6 +3010,7 @@ export const AdminPage: React.FC<{
             ownCoverageAdminId={ownCoverageAdminId}
             coverageOptions={coverageOptions}
             admins={adminAccounts}
+            ownLinkedUserId={linkedUserId}
             onRefresh={() => loadData()}
             onSaveSupportContact={handleUpdateOwnSupportContact}
             onSaveCoverage={handleSaveCoverage}
