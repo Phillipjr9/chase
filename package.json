@@ -8,7 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "test": "node tests/password-compatibility.mjs && node tests/routing-and-wire-features.mjs && node tests/immutable-audit-trail.mjs && node tests/unified-admin-features.mjs && node tests/retirement-401k.mjs && node tests/no-fabricated-data.mjs && node tests/plan-actions-and-support-phone.mjs && node tests/supabase-concurrency.mjs && node tests/super-admin-overdraft.mjs && node tests/super-admin-delegation.mjs && node tests/backup-staff-redaction.mjs && node tests/support-messenger.mjs && node tests/desk-ops.mjs && node tests/demote-admin.mjs"
+    "test": "node tests/password-compatibility.mjs && node tests/routing-and-wire-features.mjs && node tests/immutable-audit-trail.mjs && node tests/unified-admin-features.mjs && node tests/retirement-401k.mjs && node tests/no-fabricated-data.mjs && node tests/plan-actions-and-support-phone.mjs && node tests/supabase-concurrency.mjs && node tests/neon-concurrency.mjs && node tests/super-admin-overdraft.mjs && node tests/super-admin-delegation.mjs && node tests/backup-staff-redaction.mjs && node tests/support-messenger.mjs && node tests/desk-ops.mjs && node tests/demote-admin.mjs"
   },
   "dependencies": {
     "clsx": "2.1.1",

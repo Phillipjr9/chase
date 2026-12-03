@@ -363,7 +363,7 @@ Staff holding `manageSettings` (or full access) may change all of the above, inc
 - **Ownership sanitization** — customers pointing at administrators that no longer exist are re-owned by the Super Administrator.
 - **Session revocation** — a full restore (with staff) kills every non-root session; a users-only restore kills all customer sessions.
 - **Withheld passwords** — a customers-only file may omit the password of a profile; the restore keeps the stored credential instead of inventing one, and refuses (`409`) if that profile no longer exists.
-- **Single atomic commit** — the whole restore applies as one state write, so a Supabase compare-and-swap conflict cannot leave a partial restore.
+- **Single atomic commit** — the whole restore applies as one state write, so a Neon or Supabase compare-and-swap conflict cannot leave a partial restore.
 
 ### 13.3 Environment reset
 `POST /api/admin/reset` — requires typing `RESET SIMULATOR`.

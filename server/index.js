@@ -86,7 +86,7 @@ import {
   getDbStats,
   ensureDbReady,
   flushRemoteSave,
-  isSupabaseEnabled,
+  getStorageBackend,
 } from './db.js';
 import {
   describeUserAgent,
@@ -764,7 +764,7 @@ async function handleApi(req, res, url) {
       status: 'ok',
       uptime: typeof process?.uptime === 'function' ? Math.round(process.uptime()) : 0,
       users: countUsers(),
-      storage: isSupabaseEnabled() ? 'supabase-postgres' : 'local-json',
+      storage: getStorageBackend(),
       version: '1.1.0',
     });
   }

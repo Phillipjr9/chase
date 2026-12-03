@@ -1,6 +1,6 @@
 /* -------------------------------------------------------------------------- */
 /* Chase banking app data store (users, sessions, admins & audit log)         */
-/* Swap this module for SQLite/Postgres in production; the API stays the same. */
+/* Local JSON, Neon Postgres (Vercel DATABASE_URL), or optional Supabase.     */
 /* -------------------------------------------------------------------------- */
 import fs from 'node:fs';
 import crypto from 'node:crypto';
@@ -27,12 +27,36 @@ function getSupabaseKey() {
   );
 }
 
-function getSupabaseRowId() {
-  return process.env.CHASE_SUPABASE_ROW_ID || 'primary';
+function getPostgresUrl() {
+  return (
+    process.env.DATABASE_URL ||
+    process.env.POSTGRES_URL ||
+    process.env.POSTGRES_URL_NON_POOLING ||
+    process.env.POSTGRES_PRISMA_URL ||
+    ''
+  ).trim();
+}
+
+function getStateRowId() {
+  return process.env.CHASE_STATE_ROW_ID || process.env.CHASE_SUPABASE_ROW_ID || 'primary';
 }
 
 export function isSupabaseEnabled() {
-  return Boolean(getSupabaseUrl() && getSupabaseKey() && !process.env.CHASE_DB_PATH);
+  return Boolean(getSupabaseUrl() && getSupabaseKey() && !process.env.CHASE_DB_PATH && !isNeonEnabled());
+}
+
+export function isNeonEnabled() {
+  return Boolean(getPostgresUrl() && !process.env.CHASE_DB_PATH);
+}
+
+export function isRemoteEnabled() {
+  return isNeonEnabled() || isSupabaseEnabled();
+}
+
+export function getStorageBackend() {
+  if (isNeonEnabled()) return 'neon-postgres';
+  if (isSupabaseEnabled()) return 'supabase-postgres';
+  return 'local-json';
 }
 
 let cache = null;
@@ -160,7 +184,7 @@ function normalizeAuditEntry(entry, index = 0) {
 }
 
 function load() {
-  if (isSupabaseEnabled() && cache) return cache;
+  if (isRemoteEnabled() && cache) return cache;
   const currentMtime = diskMtimeMs();
   if (cache && currentMtime === cacheMtimeMs) return cache;
   try {
@@ -183,7 +207,7 @@ function load() {
 }
 
 function save() {
-  if (isSupabaseEnabled()) {
+  if (isRemoteEnabled()) {
     remoteDirty = true;
     return;
   }
@@ -204,13 +228,127 @@ const remoteHeaders = () => {
   };
 };
 
-export async function ensureDbReady() {
-  if (!isSupabaseEnabled()) { load(); return; }
-  // Every request starts from a fresh remote snapshot, never a stale /tmp fallback.
+function nextRemoteTimestamp() {
+  const parsed = remoteVersion ? Date.parse(remoteVersion) : 0;
+  return new Date(Math.max(Date.now(), Number.isFinite(parsed) ? parsed + 1 : 0)).toISOString();
+}
+
+function parseRemoteState(value) {
+  if (value == null) return {};
+  if (typeof value === 'string') {
+    try {
+      return JSON.parse(value);
+    } catch {
+      return {};
+    }
+  }
+  return typeof value === 'object' ? value : {};
+}
+
+function neonSqlEndpoint() {
+  if (process.env.CHASE_NEON_SQL_URL) return process.env.CHASE_NEON_SQL_URL.replace(/\/+$/, '');
+  const connectionString = getPostgresUrl();
+  const url = new URL(connectionString);
+  const local = url.hostname === '127.0.0.1' || url.hostname === 'localhost';
+  const protocol = local ? 'http' : 'https';
+  const port = url.port ? `:${url.port}` : '';
+  if (local) return `${protocol}://${url.hostname}${port}/sql`;
+  return `https://${url.hostname}/sql`;
+}
+
+function extractNeonRows(payload) {
+  if (Array.isArray(payload?.rows)) return payload.rows;
+  if (Array.isArray(payload?.results) && payload.results.length) {
+    const last = payload.results[payload.results.length - 1];
+    if (Array.isArray(last?.rows)) return last.rows;
+  }
+  if (Array.isArray(payload) && payload.length) {
+    const last = payload[payload.length - 1];
+    if (Array.isArray(last?.rows)) return last.rows;
+  }
+  return [];
+}
+
+async function neonSql(query, params = []) {
+  const connectionString = getPostgresUrl();
+  let res;
+  try {
+    res = await fetch(neonSqlEndpoint(), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        'Neon-Connection-String': connectionString,
+      },
+      body: JSON.stringify({ query, params }),
+    });
+  } catch (cause) {
+    throw Object.assign(new Error('Database connection unavailable'), { status: 503, cause });
+  }
+  const payload = await res.json().catch(() => ({}));
+  const code = typeof payload.code === 'string' ? payload.code : '';
+  if (!res.ok) {
+    if (res.status === 409 || code === '23505') {
+      throw Object.assign(new Error('Data changed concurrently; retry the request.'), { status: 409 });
+    }
+    const safeCode = /^[A-Za-z0-9_-]{1,40}$/.test(code) ? `, code ${code}` : '';
+    throw Object.assign(new Error(`Database returned HTTP ${res.status}${safeCode}`), { status: 503 });
+  }
+  const rows = extractNeonRows(payload);
+  if (!Array.isArray(rows)) throw Object.assign(new Error('Invalid database response'), { status: 503 });
+  return rows;
+}
+
+let neonSchemaReady = false;
+
+async function ensureNeonReady() {
+  remoteDirty = false;
+  if (!neonSchemaReady) {
+    await neonSql(`CREATE TABLE IF NOT EXISTS chase_simulator_state (
+      id text PRIMARY KEY,
+      state jsonb NOT NULL DEFAULT '{}'::jsonb,
+      updated_at timestamptz NOT NULL
+    )`);
+    neonSchemaReady = true;
+  }
+  const rows = await neonSql('SELECT state, updated_at FROM chase_simulator_state WHERE id = $1', [getStateRowId()]);
+  if (rows.length > 1) throw Object.assign(new Error('Invalid database response'), { status: 503 });
+  cache = sanitizeLoadedDb(parseRemoteState(rows[0]?.state));
+  remoteVersion = rows[0]?.updated_at != null ? String(rows[0].updated_at) : null;
+  remoteHydratedAt = Date.now();
+}
+
+async function flushNeonSave() {
+  const updatedAt = nextRemoteTimestamp();
+  const rowId = getStateRowId();
+  const stateJson = JSON.stringify(cache);
+  try {
+    const rows = remoteVersion
+      ? await neonSql(
+          'UPDATE chase_simulator_state SET state = $1::jsonb, updated_at = $2::timestamptz WHERE id = $3 AND updated_at = $4::timestamptz RETURNING updated_at',
+          [stateJson, updatedAt, rowId, remoteVersion]
+        )
+      : await neonSql(
+          'INSERT INTO chase_simulator_state (id, state, updated_at) VALUES ($1, $2::jsonb, $3::timestamptz) RETURNING updated_at',
+          [rowId, stateJson, updatedAt]
+        );
+    if (rows.length !== 1) throw Object.assign(new Error('Data changed concurrently; retry the request.'), { status: 409 });
+  } catch (error) {
+    cache = null;
+    remoteDirty = false;
+    if (error?.status) throw error;
+    throw Object.assign(new Error('Database save failed'), { status: 503, cause: error });
+  }
+  remoteVersion = updatedAt;
+  remoteDirty = false;
+  remoteHydratedAt = Date.now();
+}
+
+async function ensureSupabaseReady() {
   remoteDirty = false;
   let res;
   try {
-    res = await fetch(`${getSupabaseUrl()}/rest/v1/chase_simulator_state?id=eq.${encodeURIComponent(getSupabaseRowId())}&select=state,updated_at`, { headers: remoteHeaders() });
+    res = await fetch(`${getSupabaseUrl()}/rest/v1/chase_simulator_state?id=eq.${encodeURIComponent(getStateRowId())}&select=state,updated_at`, { headers: remoteHeaders() });
   } catch (cause) { throw Object.assign(new Error('Database connection unavailable'), { status: 503, cause }); }
   if (!res.ok) {
     const detail = await res.json().catch(() => ({}));
@@ -224,11 +362,9 @@ export async function ensureDbReady() {
   remoteHydratedAt = Date.now();
 }
 
-export async function flushRemoteSave() {
-  if (!isSupabaseEnabled() || !remoteDirty) return;
-  // Compare-and-swap rejects concurrent writes from different serverless instances.
-  const updatedAt = new Date(Math.max(Date.now(), remoteVersion ? Date.parse(remoteVersion) + 1 : 0)).toISOString();
-  const rowId = getSupabaseRowId();
+async function flushSupabaseSave() {
+  const updatedAt = nextRemoteTimestamp();
+  const rowId = getStateRowId();
   const endpoint = `${getSupabaseUrl()}/rest/v1/chase_simulator_state`;
   const query = remoteVersion ? `?id=eq.${encodeURIComponent(rowId)}&updated_at=eq.${encodeURIComponent(remoteVersion)}` : '';
   let res;
@@ -251,6 +387,18 @@ export async function flushRemoteSave() {
   remoteVersion = rows[0].updated_at;
   remoteDirty = false;
   remoteHydratedAt = Date.now();
+}
+
+export async function ensureDbReady() {
+  if (!isRemoteEnabled()) { load(); return; }
+  if (isNeonEnabled()) return ensureNeonReady();
+  return ensureSupabaseReady();
+}
+
+export async function flushRemoteSave() {
+  if (!isRemoteEnabled() || !remoteDirty) return;
+  if (isNeonEnabled()) return flushNeonSave();
+  return flushSupabaseSave();
 }
 
 export function findUserByUsername(username) {
@@ -837,7 +985,7 @@ export function getDbStats() {
     dbSizeBytes = Buffer.byteLength(JSON.stringify(db), 'utf8');
   }
   return {
-    storageBackend: isSupabaseEnabled() ? 'supabase-postgres' : 'local-json',
+    storageBackend: getStorageBackend(),
     activeCustomerSessions,
     activeUserSessions: activeCustomerSessions,
     activeAdminSessions,
@@ -845,7 +993,11 @@ export function getDbStats() {
     auditCount: db.auditLog.length,
     dbSizeBytes,
     db: {
-      path: isSupabaseEnabled() ? `supabase://chase_simulator_state/${getSupabaseRowId()}` : DB_FILE,
+      path: isNeonEnabled()
+        ? `neon://chase_simulator_state/${getStateRowId()}`
+        : isSupabaseEnabled()
+          ? `supabase://chase_simulator_state/${getStateRowId()}`
+          : DB_FILE,
       sizeBytes: dbSizeBytes,
       mtimeMs: dbMtimeMs,
     },

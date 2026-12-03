@@ -54,7 +54,7 @@ identical behavior.
 | --- | --- |
 | Frontend | React 19, TypeScript, Tailwind CSS v4, Lucide icons |
 | Backend | Node.js `http` (built-in only), `node:crypto` (scrypt) |
-| Database | JSON file (`server/data/db.json`) — swap `server/db.js` for SQLite/Postgres |
+| Database | JSON file locally; Neon Postgres on Vercel (`DATABASE_URL` / `POSTGRES_URL`); optional Supabase |
 | Build | Vite + `vite-plugin-singlefile` (image inlined into the bundle) |
 
 ---
@@ -327,7 +327,7 @@ sign-in → transfer → card payment → reload flow. Set `CHROMIUM_EXECUTABLE`
 point at a specific Chromium binary when Playwright's own download is
 unavailable (the matching shared libraries must be on `LD_LIBRARY_PATH`).
 
-The backend/API suites cover Super Admin governance, linked customer-staff identities, workspace switching, granular capabilities, auditor isolation, ownership handoffs, session revocation, audit scoping, backup v2 restore, and Supabase optimistic concurrency.
+The backend/API suites cover Super Admin governance, linked customer-staff identities, workspace switching, granular capabilities, auditor isolation, ownership handoffs, session revocation, audit scoping, backup v2 restore, and Neon/Supabase optimistic concurrency.
 
 Auth hardening already in place: scrypt password hashing, 24-hour session
 tokens, ten-attempt sign-in throttling per client/username, password reset
@@ -352,3 +352,7 @@ gzip). Further splitting requires changing the Vite build configuration.
   Delete `db.json` to reset all data (the sample Chase user is re-seeded on next start).
 - To deploy: run `npm run build`, then `node server/index.js` on any Node
   host (Render, Railway, Fly.io, a VPS, …). Set `PORT` as required.
+- On Vercel, connect Neon so `DATABASE_URL` (or `POSTGRES_URL`) is present.
+  Also set `CHASE_ADMIN_USERNAME`, `CHASE_ADMIN_PASSWORD`, and
+  `ADMIN_SESSION_SECRET`. Without a Postgres URL the API falls back to `/tmp`
+  JSON, which does not survive serverless invocations.
