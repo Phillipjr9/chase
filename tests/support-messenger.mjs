@@ -177,6 +177,43 @@ try {
   const rootSeesOwned = (await api('/api/admin/messages', { token: root })).threads.find((t) => t.userId === owned.id);
   assert.ok(rootSeesOwned, 'super admin can still see that same chat');
 
+  /* 7. Same username: customer dashboard talks to Support, /admin talks as Support.
+   * Super Admin sees that chat listed as the staff member talking to their own profile. */
+  assert.ok(staff.linkedUserId, 'limited admin has a personal customer profile');
+  const selfCustTok = (await api('/api/auth/login', { method: 'POST', body: { username: 'desk.admin', password: STAFF_PASS } })).token;
+  const selfInbox = await api('/api/messages', { token: selfCustTok });
+  assert.deepEqual(selfInbox.supportContact, { email: 'desk@example.test', phone: '+1 (305) 555-0144' });
+  noMonitor(selfInbox);
+  await api('/api/messages', { method: 'POST', token: selfCustTok, expected: 201, body: { body: 'Hello from my customer dashboard.' } });
+
+  const selfDeskTok = (await api('/api/admin/login', { method: 'POST', body: { username: 'desk.admin', password: STAFF_PASS } })).token;
+  const selfThread = (await api('/api/admin/messages', { token: selfDeskTok })).threads.find((t) => t.userId === staff.linkedUserId);
+  assert.ok(selfThread, 'limited admin sees their own user profile in Messages');
+  assert.equal(selfThread.ownProfile, true);
+  assert.equal(selfThread.fullName, 'Desk Admin');
+  assert.equal(selfThread.unreadForAdmin, 1);
+  assert.ok(selfThread.messages.some((m) => m.body === 'Hello from my customer dashboard.'));
+  noMonitor(selfThread);
+
+  const rootSelf = (await api('/api/admin/messages', { token: root })).threads.find((t) => t.userId === staff.linkedUserId);
+  assert.ok(rootSelf, 'super admin sees the staff member chatting with their user profile');
+  assert.equal(rootSelf.ownProfile, true);
+  assert.equal(rootSelf.linkedAdminName, 'Desk Admin');
+  assert.equal(rootSelf.ownerName, 'Desk Admin');
+  assert.equal(rootSelf.unreadForAdmin, 1);
+  noMonitor(rootSelf);
+  await api(`/api/admin/users/${staff.linkedUserId}/messages/read`, { method: 'POST', token: root });
+  assert.equal((await api('/api/admin/messages', { token: selfDeskTok })).threads.find((t) => t.userId === staff.linkedUserId).unreadForAdmin, 1, 'root opening the self-chat does not clear the staff unread');
+  assert.equal((await api('/api/admin/messages', { token: root })).threads.find((t) => t.userId === staff.linkedUserId).unreadForAdmin, 0);
+
+  await api(`/api/admin/users/${staff.linkedUserId}/messages`, {
+    method: 'POST', token: selfDeskTok, expected: 201,
+    body: { body: 'Hello from my admin desk.' },
+  });
+  const selfAfterReply = await api('/api/messages', { token: selfCustTok });
+  assert.ok(selfAfterReply.messages.some((m) => m.body === 'Hello from my admin desk.'));
+  noMonitor(selfAfterReply);
+
   console.log('Support messenger (1-on-1 chat, own support number, silent Super Admin oversight) passed!');
 } finally {
   try { server.kill('SIGTERM'); } catch { /* ignore */ }

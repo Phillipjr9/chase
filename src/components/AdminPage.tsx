@@ -3010,6 +3010,7 @@ export const AdminPage: React.FC<{
             ownCoverageAdminId={ownCoverageAdminId}
             coverageOptions={coverageOptions}
             admins={adminAccounts}
+            ownLinkedUserId={linkedUserId}
             onRefresh={() => loadData()}
             onSaveSupportContact={handleUpdateOwnSupportContact}
             onSaveCoverage={handleSaveCoverage}

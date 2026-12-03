@@ -459,8 +459,20 @@ function parseCoverageInput(body, selfId) {
   return { away, coverageAdminId };
 }
 
+function linkedStaffForUser(user) {
+  if (!user?.id) return null;
+  const linked = findAdminByLinkedUserId(user.id);
+  return linked && linked.status === 'active' ? linked : null;
+}
+
 function isAssignedSupportOwner(user, operator, isRootAdmin) {
   if (!user) return false;
+  const linked = linkedStaffForUser(user);
+  if (linked) {
+    // Personal customer login of a staff member: that person is Support on /admin
+    // and the customer on the user dashboard. Super Admin only watches silently.
+    return Boolean(operator?.id && operator.id === linked.id);
+  }
   if (user.ownerAdminId) {
     if (operator?.id && user.ownerAdminId === operator.id) return true;
     if (operatorCoversUser(user, operator)) return true;
@@ -487,8 +499,9 @@ function claimCustomersCreatedBy(operator, actorUsername) {
   if (!operator?.id) return;
   const created = createdCustomerIdsFor(actorUsername);
   if (!created.size) return;
+  const linkedIds = new Set(listAdminAccounts().map((a) => a.linkedUserId).filter(Boolean));
   for (const user of findAllUsers()) {
-    if (!created.has(user.id) || user.ownerAdminId) continue;
+    if (!created.has(user.id) || user.ownerAdminId || linkedIds.has(user.id)) continue;
     updateUser({ ...user, ownerAdminId: operator.id });
   }
 }
@@ -1495,7 +1508,11 @@ async function handleApi(req, res, url) {
     );
     const visibleUsers = () => canSeeAllCustomers
       ? findAllUsers()
-      : findAllUsers().filter((u) => u.ownerAdminId === operator.id || coveringOwnerIds.has(u.ownerAdminId));
+      : findAllUsers().filter((u) =>
+          u.ownerAdminId === operator.id
+          || coveringOwnerIds.has(u.ownerAdminId)
+          || (operator.linkedUserId && u.id === operator.linkedUserId)
+        );
     if (!isSuperAdmin) {
       const logPermissionBlock = (actionName, reasonText, extraDetails = {}, severityLevel = 'medium') =>
         auditAdmin(actionName, { endpoint: pathname, method, ...extraDetails }, auditActor, {
@@ -1540,13 +1557,14 @@ async function handleApi(req, res, url) {
         (pathname === '/api/admin/admins' && method !== 'GET');
       if (ownRoute) {
         const target = findUserById(decodeURIComponent(ownRoute[1]));
+        const isOwnLinkedProfile = Boolean(operator?.linkedUserId && target?.id === operator.linkedUserId);
         const isSelfFundingRoute =
-          Boolean(operator?.linkedUserId && target?.id === operator.linkedUserId) &&
+          isOwnLinkedProfile &&
           (
             (method === 'GET' && pathname === `/api/admin/users/${ownRoute[1]}`) ||
             /^\/api\/admin\/users\/[^/]+\/accounts(?:\/|$)/.test(pathname)
           );
-        if (!target || (!canSeeAllCustomers && target.ownerAdminId !== operator?.id && !isSelfFundingRoute && !operatorCoversUser(target, operator))) {
+        if (!target || (!canSeeAllCustomers && target.ownerAdminId !== operator?.id && !isOwnLinkedProfile && !isSelfFundingRoute && !operatorCoversUser(target, operator))) {
           if (target) {
             logPermissionBlock(
               'Blocked cross-tenant customer access',
@@ -2846,10 +2864,17 @@ async function handleApi(req, res, url) {
 
     if (pathname === '/api/admin/messages' && method === 'GET') {
       const staffById = new Map(listAdminAccounts().map((a) => [a.id, a]));
+      const linkedByUserId = new Map(
+        listAdminAccounts().filter((a) => a.linkedUserId && a.status === 'active').map((a) => [a.linkedUserId, a])
+      );
       const threads = visibleUsers().map((u) => {
         const msgs = Array.isArray(u.messages) ? u.messages : [];
-        const asOwner = isAssignedSupportOwner(u, operator, isRoot);
+        const linked = linkedByUserId.get(u.id) || null;
+        const asOwner = linked
+          ? Boolean(operator?.id && operator.id === linked.id)
+          : isAssignedSupportOwner(u, operator, isRoot);
         const owner = u.ownerAdminId ? staffById.get(u.ownerAdminId) : null;
+        const deskAdmin = linked || owner;
         return {
           userId: u.id,
           username: u.username,
@@ -2861,9 +2886,12 @@ async function handleApi(req, res, url) {
           lastMessageAt: msgs[0]?.createdAt || u.createdAt,
           messages: msgs.map(publicMessage),
           supportStatus: u.supportStatus || 'open',
-          ownerAdminId: u.ownerAdminId || null,
-          ownerName: owner ? owner.fullName : (u.ownerAdminId ? 'Staff member' : 'Super Administrator'),
+          ownerAdminId: linked ? linked.id : (u.ownerAdminId || null),
+          ownerName: deskAdmin ? deskAdmin.fullName : (u.ownerAdminId ? 'Staff member' : 'Super Administrator'),
           covering: operatorCoversUser(u, operator),
+          ownProfile: Boolean(linked),
+          linkedAdminId: linked?.id || null,
+          linkedAdminName: linked?.fullName || null,
         };
       }).sort((a, b) => {
         if (b.unreadForAdmin !== a.unreadForAdmin) return b.unreadForAdmin - a.unreadForAdmin;
@@ -6115,8 +6143,9 @@ async function handleApi(req, res, url) {
   }
 
   if (pathname === '/api/messages' && method === 'GET') {
-    const ownerRecord = user.ownerAdminId ? findStaffById(user.ownerAdminId) : null;
-    const cover = coverageAdminFor(ownerRecord);
+    const linkedDesk = linkedStaffForUser(user);
+    const ownerRecord = linkedDesk || (user.ownerAdminId ? findStaffById(user.ownerAdminId) : null);
+    const cover = linkedDesk ? null : coverageAdminFor(ownerRecord);
     const desk = cover || (ownerRecord && ownerRecord.status === 'active' && ownerRecord.away !== true ? ownerRecord : null);
     const ownerContact = formatSupportContactOrNull(desk?.supportContact);
     const rootContact = formatSupportContactOrNull(getSimulatorSettings().rootSupportContact);

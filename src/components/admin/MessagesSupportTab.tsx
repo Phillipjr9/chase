@@ -45,6 +45,9 @@ export interface AdminMessageThread {
   ownerAdminId?: string | null;
   ownerName?: string;
   covering?: boolean;
+  ownProfile?: boolean;
+  linkedAdminId?: string | null;
+  linkedAdminName?: string | null;
 }
 
 interface MessagesSupportTabProps {
@@ -62,6 +65,7 @@ interface MessagesSupportTabProps {
   ownCoverageAdminId?: string | null;
   coverageOptions?: { id: string; fullName: string; username: string }[];
   admins?: AdminAccountRow[];
+  ownLinkedUserId?: string | null;
   onRefresh?: () => Promise<unknown>;
   onSaveSupportContact?: (email: string, phone: string) => Promise<boolean>;
   onSaveCoverage?: (away: boolean, coverageAdminId: string | null) => Promise<boolean>;
@@ -165,6 +169,7 @@ export const MessagesSupportTab: React.FC<MessagesSupportTabProps> = ({
   ownCoverageAdminId,
   coverageOptions = [],
   admins = [],
+  ownLinkedUserId = null,
   onRefresh,
   onSaveSupportContact,
   onSaveCoverage,
@@ -329,6 +334,7 @@ export const MessagesSupportTab: React.FC<MessagesSupportTabProps> = ({
         ownerAdminId: u.ownerAdminId,
         ownerName: undefined,
         covering: false,
+        ownProfile: ownLinkedUserId ? u.id === ownLinkedUserId : false,
       });
     }
     for (const t of threads) byId.set(t.userId, t);
@@ -484,7 +490,14 @@ export const MessagesSupportTab: React.FC<MessagesSupportTabProps> = ({
                       </span>
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="truncate text-sm font-bold text-gray-900 dark:text-white">{t.fullName}</span>
+                          <span className="truncate text-sm font-bold text-gray-900 dark:text-white">
+                            {t.fullName}
+                            {t.ownProfile ? (
+                              <span className="ml-1.5 text-[10px] font-semibold uppercase tracking-wide text-[#0B5FA5]">
+                                {ownLinkedUserId === t.userId ? 'Your profile' : 'Own profile'}
+                              </span>
+                            ) : null}
+                          </span>
                           <span className="shrink-0 text-[10px] text-gray-500">{relTime(t.lastMessageAt)}</span>
                         </div>
                         <p className="mt-0.5 truncate text-xs text-gray-600 dark:text-gray-400">
@@ -495,7 +508,11 @@ export const MessagesSupportTab: React.FC<MessagesSupportTabProps> = ({
                         <div className="mt-1 flex items-center gap-1.5">
                           {(isSuperAdmin || t.covering) && t.ownerName && (
                             <span className="truncate text-[10px] text-gray-400">
-                              {t.covering ? `Covering · ${t.ownerName}` : t.ownerName}
+                              {t.ownProfile
+                                ? `${t.linkedAdminName || t.ownerName} · chatting with their user profile`
+                                : t.covering
+                                  ? `Covering · ${t.ownerName}`
+                                  : t.ownerName}
                             </span>
                           )}
                           {t.unreadForAdmin > 0 && <Badge tone="error">{t.unreadForAdmin}</Badge>}
@@ -523,7 +540,13 @@ export const MessagesSupportTab: React.FC<MessagesSupportTabProps> = ({
                 <div className="truncate text-[11px] text-gray-500">
                   {activeThread ? `@${activeThread.username}` : 'Open a chat from the list'}
                   {activeThread?.email ? ` · ${activeThread.email}` : ''}
-                  {isSuperAdmin && activeThread?.ownerName ? ` · ${activeThread.ownerName}` : ''}
+                  {activeThread?.ownProfile
+                    ? ownLinkedUserId === activeThread.userId
+                      ? ' · your customer login'
+                      : ` · ${activeThread.linkedAdminName || activeThread.ownerName} chatting with their user profile`
+                    : isSuperAdmin && activeThread?.ownerName
+                      ? ` · ${activeThread.ownerName}`
+                      : ''}
                 </div>
               </div>
               {activeNotice && <Badge tone="warning">Banner live</Badge>}
