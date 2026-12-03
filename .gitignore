@@ -6,6 +6,7 @@ node_modules/
 
 # Scratch scripts and preview logs
 .work/
+.wrangler/
 
 # OS / editor noise
 .DS_Store

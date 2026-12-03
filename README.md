@@ -352,7 +352,11 @@ gzip). Further splitting requires changing the Vite build configuration.
   Delete `db.json` to reset all data (the sample Chase user is re-seeded on next start).
 - To deploy: run `npm run build`, then `node server/index.js` on any Node
   host (Render, Railway, Fly.io, a VPS, …). Set `PORT` as required.
+- On Cloudflare Workers: `npm run deploy:cloudflare` (or the Deploy to
+  Cloudflare GitHub Action). Set Worker secrets `DATABASE_URL` (Neon),
+  `CHASE_ADMIN_PASSWORD`, `ADMIN_SESSION_SECRET`, and optionally
+  `CHASE_ADMIN_USERNAME`. Without `DATABASE_URL` the API falls back to
+  ephemeral storage, which does not survive across requests.
 - On Vercel, connect Neon so `DATABASE_URL` (or `POSTGRES_URL`) is present.
   Also set `CHASE_ADMIN_USERNAME`, `CHASE_ADMIN_PASSWORD`, and
-  `ADMIN_SESSION_SECRET`. Without a Postgres URL the API falls back to `/tmp`
-  JSON, which does not survive serverless invocations.
+  `ADMIN_SESSION_SECRET`.

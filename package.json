@@ -8,6 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
+    "deploy:cloudflare": "npm run build && wrangler deploy",
     "test": "node tests/password-compatibility.mjs && node tests/routing-and-wire-features.mjs && node tests/immutable-audit-trail.mjs && node tests/unified-admin-features.mjs && node tests/retirement-401k.mjs && node tests/no-fabricated-data.mjs && node tests/plan-actions-and-support-phone.mjs && node tests/supabase-concurrency.mjs && node tests/neon-concurrency.mjs && node tests/super-admin-overdraft.mjs && node tests/super-admin-delegation.mjs && node tests/backup-staff-redaction.mjs && node tests/support-messenger.mjs && node tests/desk-ops.mjs && node tests/demote-admin.mjs"
   },
   "dependencies": {
@@ -27,6 +28,7 @@
     "tailwindcss": "4.1.17",
     "typescript": "5.9.3",
     "vite": "7.3.7",
-    "vite-plugin-singlefile": "2.3.0"
+    "vite-plugin-singlefile": "2.3.0",
+    "wrangler": "^4.170.0"
   }
 }
