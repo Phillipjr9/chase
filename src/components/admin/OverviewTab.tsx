@@ -705,3 +705,115 @@ export const OverviewTab: React.FC<Props> = ({
     </div>
   );
 };
+
+interface DeskOverviewProps {
+  users: AdminUserRow[];
+  threads: { userId: string; fullName: string; username: string; unreadForAdmin: number; covering?: boolean; ownerName?: string; lastMessageAt: string; messages: { body: string; sender: string }[] }[];
+  ownSupportContact: { email: string; phone: string };
+  away?: boolean;
+  onOpenChat: (userId: string) => void;
+  onOpenCustomers: () => void;
+  onOpenMessages: () => void;
+}
+
+export const DeskOverview: React.FC<DeskOverviewProps> = ({
+  users,
+  threads,
+  ownSupportContact,
+  away,
+  onOpenChat,
+  onOpenCustomers,
+  onOpenMessages,
+}) => {
+  const unread = threads.reduce((n, t) => n + (t.unreadForAdmin || 0), 0);
+  const covering = threads.filter((t) => t.covering).length;
+  const recent = [...threads]
+    .sort((a, b) => (b.unreadForAdmin || 0) - (a.unreadForAdmin || 0) || String(b.lastMessageAt).localeCompare(String(a.lastMessageAt)))
+    .slice(0, 8);
+
+  return (
+    <div className="space-y-5">
+      {away && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-[13px] text-amber-900">
+          Your desk is away. Coverage is answering your customer chats. Turn this off under Messages when you are back.
+        </div>
+      )}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <button type="button" onClick={onOpenCustomers} className="text-left cursor-pointer">
+          <Card className="p-4 hover:border-[#117ACA]">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-gray-500">My customers</p>
+            <p className="mt-1 text-2xl font-semibold tabular-nums">{users.length}</p>
+          </Card>
+        </button>
+        <button type="button" onClick={onOpenMessages} className="text-left cursor-pointer">
+          <Card className="p-4 hover:border-[#117ACA]">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-gray-500">Unread chats</p>
+            <p className="mt-1 text-2xl font-semibold tabular-nums">{unread}</p>
+          </Card>
+        </button>
+        <Card className="p-4">
+          <p className="text-[11px] font-bold uppercase tracking-wider text-gray-500">Your number</p>
+          <p className="mt-1 text-sm font-semibold text-gray-900 dark:text-white truncate">
+            {ownSupportContact.phone || ownSupportContact.email || 'Not set'}
+          </p>
+          <p className="text-[11px] text-gray-500 truncate">{ownSupportContact.email}</p>
+        </Card>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <Card className="lg:col-span-7 p-0 overflow-hidden">
+          <div className="flex items-center justify-between px-5 py-4 border-b border-gray-200 dark:border-gray-800">
+            <CardHeader title="Inbox" subtitle={covering ? `${covering} chat${covering === 1 ? '' : 's'} you are covering` : 'Newest customer conversations'} />
+            <Btn variant="secondary" size="xs" onClick={onOpenMessages}>Open messages</Btn>
+          </div>
+          {recent.length === 0 ? (
+            <p className="px-5 py-8 text-sm text-gray-500">No conversations yet. When a customer writes, it lands here.</p>
+          ) : (
+            <div className="divide-y divide-gray-100 dark:divide-gray-800">
+              {recent.map((t) => (
+                <button
+                  key={t.userId}
+                  type="button"
+                  onClick={() => onOpenChat(t.userId)}
+                  className="w-full px-5 py-3 text-left hover:bg-gray-50 dark:hover:bg-gray-800/50 cursor-pointer"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-sm text-gray-900 dark:text-white">{t.fullName}</span>
+                    {t.unreadForAdmin > 0 && <Badge tone="error">{t.unreadForAdmin}</Badge>}
+                  </div>
+                  <p className="mt-0.5 truncate text-xs text-gray-500">
+                    {t.covering ? `Covering · ${t.ownerName} · ` : ''}
+                    {t.messages[0]?.body || 'No messages yet'}
+                  </p>
+                </button>
+              ))}
+            </div>
+          )}
+        </Card>
+        <Card className="lg:col-span-5 p-0 overflow-hidden">
+          <div className="flex items-center justify-between px-5 py-4 border-b border-gray-200 dark:border-gray-800">
+            <CardHeader title="Customers" subtitle="Households on your desk" />
+            <Btn variant="secondary" size="xs" onClick={onOpenCustomers}>View all</Btn>
+          </div>
+          {users.length === 0 ? (
+            <p className="px-5 py-8 text-sm text-gray-500">No customers assigned yet.</p>
+          ) : (
+            <div className="divide-y divide-gray-100 dark:divide-gray-800 max-h-[420px] overflow-auto">
+              {users.slice(0, 12).map((u) => (
+                <button
+                  key={u.id}
+                  type="button"
+                  onClick={() => onOpenChat(u.id)}
+                  className="w-full px-5 py-3 text-left hover:bg-gray-50 dark:hover:bg-gray-800/50 cursor-pointer"
+                >
+                  <div className="font-semibold text-sm text-gray-900 dark:text-white">{u.fullName}</div>
+                  <div className="text-[11px] text-gray-500">@{u.username}</div>
+                </button>
+              ))}
+            </div>
+          )}
+        </Card>
+      </div>
+    </div>
+  );
+};

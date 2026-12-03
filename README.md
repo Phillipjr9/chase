@@ -26,7 +26,7 @@ node server/index.js  # start API + static server (PORT env, default 3000)
 
 **Customer accounts:** enroll through the sign-up wizard or provision test customers from the Administrator Console (`/admin`). Sample seeding (`/api/seed`) is disabled (`410`).
 
-**Super Administrator credentials (Operations & Simulator Console):** configured via server environment variables `CHASE_ADMIN_USERNAME` (default `dianasmith6525@gmail.com`), `CHASE_ADMIN_PASSWORD` (required to enable root Super Admin sign-in), and optionally `ADMIN_SESSION_SECRET` (recommended for multi-instance / serverless deployments). Open directly at `/admin`, click **Admin Console** in the header/sign-in card/footer, or sign in through the homepage sign-in card. See [Admin Simulator Console](#admin-simulator-console).
+**Super Administrator credentials (Operations & Simulator Console):** set server environment variables `CHASE_ADMIN_USERNAME`, `CHASE_ADMIN_PASSWORD` (required to enable root Super Admin sign-in), and a high-entropy `ADMIN_SESSION_SECRET` (required for multi-instance / serverless deployments). Do not publish the root username. Open directly at `/admin`, click **Admin Console** in the header/sign-in card/footer, or sign in through the homepage sign-in card. See [Admin Simulator Console](#admin-simulator-console).
 
 The frontend also works **standalone** (static preview only): if the API is
 unreachable, the app automatically falls back to browser-local storage with
@@ -120,20 +120,20 @@ All endpoints are JSON. Authenticated routes require
 | GET / POST | `/api/admin/users` | ⛨ | List customer directory (scoped by owner for Limited Admins) or provision a customer with optional initial owner |
 | POST | `/api/admin/users/bulk` | ⛨ | Bulk suspend, reactivate, or confirmed-delete owned/authorized customer profiles |
 | GET / PUT / DELETE | `/api/admin/users/:id` | ⛨ | Inspect, edit full simulator JSON record, suspend, or delete customer |
-| POST | `/api/admin/users/:id/promote` | ⛨ | Super Admin: promote a customer to a linked Limited Admin or Auditor (shared credentials) |
+| POST | `/api/admin/users/:id/promote` | ⛨ | Super Admin (or `promoteCustomers` delegate): promote a customer to a linked Limited Admin or Auditor (shared credentials) |
 | POST | `/api/admin/users/:id/impersonate` | ⛨ | Mint customer preview session while preserving admin session (capability-gated) |
 | POST | `/api/admin/users/:id/generate-transactions` | ⛨ | Generate daily/weekly/monthly/yearly realistic ledger activity from any start date through today, randomised and uncapped (capability-gated) |
 | POST / PUT / DELETE | `/api/admin/users/:id/accounts[/:accountId]` | ⛨ | Create, edit balances/limits, lock/unlock, or delete simulated accounts |
 | GET | `/api/admin/transactions` | ⛨ | Cross-customer global ledger search, date-range filter & pagination (scoped for Limited Admins) |
 | POST / PUT / DELETE | `/api/admin/users/:id/transactions[/:txId]` | ⛨ | Post, edit, or reverse & delete ledger entries with automatic balance reconciliation |
 | POST / PUT / DELETE | `/api/admin/users/:id/{transfers,payees,scheduled,disputes}` | ⛨ | Execute internal transfers, manage payees/schedules, resolve disputes & issue card refunds |
-| GET | `/api/admin/audit` | ⛨ | 5,000-entry compliance & operator audit trail (Super Admin sees all; Limited Admins see own/owned-customer entries) |
-| GET / PUT | `/api/admin/settings` | ⛨ | Super Admin: toggle customer self-enrollment and password reset guardrails |
-| GET / POST / PUT / DELETE | `/api/admin/admins[/:id]` | ⛨ | Super Admin: manage Limited Admins & Auditors, granular capabilities, root support contact, and atomic ownership handoff |
+| GET | `/api/admin/audit` | ⛨ | 5,000-entry compliance & operator audit trail (Super Admin or `fullAudit` delegate sees all with chain verification; Limited Admins see own/owned-customer entries) |
+| GET / PUT | `/api/admin/settings` | ⛨ | Super Admin (or `manageSettings` delegate): toggle customer self-enrollment, password reset guardrails and support numbers |
+| GET / POST / PUT / DELETE | `/api/admin/admins[/:id]` | ⛨ | Super Admin (or `manageStaff` delegate): manage Limited Admins & Auditors, granular capabilities, delegated Super Admin access, root support contact, and atomic ownership handoff |
 | POST | `/api/admin/admins/:id/link-customer` | ⛨ | Super Admin: link an unlinked staff account to a newly created or existing personal customer profile |
 | POST | `/api/admin/admins/:id/reassign-customers` | ⛨ | Super Admin: bulk-reassign all customers owned by a staff member to another active staff owner or Super Admin |
-| GET / POST | `/api/admin/backup` | ⛨ | Super Admin: export v2 JSON backup (users + staff accounts + settings) or restore with optional `restoreAdmins` |
-| POST | `/api/admin/reset` | ⛨ | Super Admin: confirmed reset of simulator to clean baseline |
+| GET / POST | `/api/admin/backup` | ⛨ | Super Admin (or `backupRestore` delegate): export v2 JSON backup or restore. Staff records (and linked staff passwords) are exported and restored by the root only |
+| POST | `/api/admin/reset` | ⛨ | Super Admin (or `backupRestore` delegate): confirmed reset of simulator to clean baseline |
 
 Every mutation validates ownership, capabilities, amounts, and sufficient funds
 server-side and returns the updated user object.
@@ -146,6 +146,7 @@ server-side and returns the updated user object.
 
 An executive operations, analytics, and simulator control center (`/admin`) supporting three distinct tiers:
 - **Super Administrator (Root)**: full cross-bank visibility, staff lifecycle & granular capability control, customer ownership assignment & atomic bulk handoff, linked personal-banking identity management, global session revocation, simulator settings, v2 backups (including staff accounts), and platform telemetry.
+- **Delegated Super Administrator**: a staff account the root gave **full Super Administrator access** (`superAdmin`), which can do everything the root can do except grant or change Super Administrator access, manage an account that holds it, edit the root identity, revoke root sessions, or restore staff accounts from a backup. The root can also delegate **individual Super Administrator powers** (`superPrivileges`: all customers, staff accounts, promote customers, customer ownership, overdraft & unlimited amounts, platform settings, backup/restore/reset, batch engines, full audit & telemetry) so a limited admin gets only the chosen pieces. Managed under **Settings & backup → Super Admin Access**; server-enforced, audited, and **only the environment root can grant or change it**.
 - **Limited Administrator**: scoped exclusively to assigned customers (plus optional per-admin capability toggles for customer creation, deletion, ledger editing, transaction generation, impersonation, and account mutation), with support messaging isolation and optional linked personal banking workspace switching.
 - **Read-Only Auditor**: scoped read-only oversight (assigned customers or full oversight when unassigned), self-service password rotation, and linked personal banking switching when linked.
 
@@ -160,7 +161,7 @@ Sign in at `/admin` with the configured `CHASE_ADMIN_USERNAME` / `CHASE_ADMIN_PA
 | **Ledger Activity** | Balance-reconciled ledger entry poster, global or per-customer search/status/type/date-range explorer, CSV export, edit modal (adjusts balance by delta), and delete & reverse modal |
 | **Payments & Disputes** | Simulated internal transfers, bill-pay payees CRUD, recurring/one-time scheduled instructions (pause/resume/edit/cancel/delete), card dispute filing, status updates, and one-click **Issue Refund** (posts card credit & resolves dispute) |
 | **Admin Audit Log** | Searchable 5,000-entry compliance log with structured detail badges and CSV export |
-| **Settings & Backup** | Self-enrollment & password-reset guardrails, live runtime/memory/DB/session telemetry, `admin` & read-only `auditor` staff accounts, full JSON backup download/restore, and confirmed simulator reset |
+| **Settings & Backup** | Self-enrollment & password-reset guardrails, live runtime/memory/DB/session telemetry, `admin` & read-only `auditor` staff accounts with per-account permissions/capabilities and **Super Admin Access** delegation, full JSON backup download/restore, and confirmed simulator reset |
 
 All charts are dependency-free SVG (area, bar, donut, radial gauge,
 sparklines) with hover tooltips. Every sensitive admin action is written to
@@ -272,6 +273,9 @@ to the same browser-local mode as the banking app, so it never dead-ends.
 │   ├── admin-ownership.mjs               # Ownership handoff & isolation
 │   ├── admin-promotion.mjs               # Customer-to-staff promotion
 │   ├── super-admin-complete.mjs          # Full Super Admin governance
+│   ├── super-admin-delegation.mjs        # Delegated Super Admin access (full + per-privilege)
+│   ├── backup-staff-redaction.mjs        # Root-only staff records in backups
+│   ├── support-messenger.mjs             # 1-on-1 staff chat + silent Super Admin oversight
 │   ├── transaction-history-and-password.mjs
 │   ├── new-features-api.mjs              # Messaging, notices, batch engines
 │   └── e2e.mjs                           # Customer banking E2E suite
@@ -289,7 +293,9 @@ npm test
 ```
 
 This runs, in order: `password-compatibility`, `routing-and-wire-features`,
-`immutable-audit-trail`, `unified-admin-features`, and `supabase-concurrency`.
+`immutable-audit-trail`, `unified-admin-features`, `retirement-401k`,
+`no-fabricated-data`, `plan-actions-and-support-phone`, `supabase-concurrency`,
+`super-admin-overdraft`, `super-admin-delegation`, `backup-staff-redaction`, and `support-messenger`.
 Each one boots its own isolated server against a temporary database and exits
 non-zero on failure, so the command is CI-safe.
 

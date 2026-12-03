@@ -165,12 +165,100 @@ const DEFAULT_CAPABILITIES = {
 };
 const CAPABILITY_KEYS = Object.keys(DEFAULT_CAPABILITIES);
 
+/* Super Administrator access that the environment root can delegate to staff.
+ * `superAdmin: true` on a staff account is full parity with the root; the
+ * individual keys let the root hand out only chosen Super Admin powers while
+ * the account otherwise stays a limited administrator. */
+const DEFAULT_SUPER_PRIVILEGES = {
+  allCustomers: false,      // see and manage every customer, ledger entry and conversation
+  manageStaff: false,       // create/edit/disable/delete staff accounts, link profiles, reassign customers
+  promoteCustomers: false,  // promote a customer profile into a linked staff account
+  assignOwners: false,      // assign or reassign customer ownership
+  overdraft: false,         // overdraft deposit accounts and bypass dollar ceilings
+  manageSettings: false,    // change global platform settings (including support numbers)
+  backupRestore: false,     // export/restore backups and reset the environment
+  batchEngines: false,      // run scheduled-payment processing and month-end close
+  fullAudit: false,         // whole audit trail, integrity verification and system telemetry
+};
+const SUPER_PRIVILEGE_KEYS = Object.keys(DEFAULT_SUPER_PRIVILEGES);
+const ALL_SUPER_PRIVILEGES = Object.freeze(
+  Object.fromEntries(SUPER_PRIVILEGE_KEYS.map((key) => [key, true]))
+);
+
 function normalizePermissions(p) {
   return { ...DEFAULT_PERMISSIONS, ...(p || {}) };
 }
 
 function normalizeCapabilities(c) {
   return { ...DEFAULT_CAPABILITIES, ...(c || {}) };
+}
+
+function normalizeSuperPrivileges(p) {
+  const out = { ...DEFAULT_SUPER_PRIVILEGES };
+  if (p && typeof p === 'object') {
+    for (const key of SUPER_PRIVILEGE_KEYS) if (p[key] === true) out[key] = true;
+  }
+  return out;
+}
+
+function isFullSuperAdminAccount(admin) {
+  return admin?.superAdmin === true;
+}
+
+/** Effective Super Administrator privileges for a staff account (all true for full access). */
+function resolveSuperPrivileges(admin) {
+  if (!admin) return { ...DEFAULT_SUPER_PRIVILEGES };
+  if (admin.superAdmin === true) return { ...ALL_SUPER_PRIVILEGES };
+  return normalizeSuperPrivileges(admin.superPrivileges);
+}
+
+function accountHasSuperAccess(admin) {
+  if (!admin) return false;
+  if (admin.superAdmin === true) return true;
+  const p = admin.superPrivileges;
+  return !!p && typeof p === 'object' && SUPER_PRIVILEGE_KEYS.some((key) => p[key] === true);
+}
+
+/** Validates `superAdmin` / `superPrivileges` from a request body. */
+function parseSuperAccessInput(body) {
+  if (body.superAdmin !== undefined && typeof body.superAdmin !== 'boolean') {
+    return { error: 'Super administrator access must be true or false.' };
+  }
+  let superPrivileges = { ...DEFAULT_SUPER_PRIVILEGES };
+  if (body.superPrivileges !== undefined) {
+    const p = body.superPrivileges;
+    if (!p || typeof p !== 'object' || Array.isArray(p) || !SUPER_PRIVILEGE_KEYS.every((key) => typeof p[key] === 'boolean')) {
+      return { error: 'Provide every super administrator privilege as a boolean.' };
+    }
+    superPrivileges = Object.fromEntries(SUPER_PRIVILEGE_KEYS.map((key) => [key, p[key] === true]));
+  }
+  return { superAdmin: body.superAdmin === true, superPrivileges };
+}
+
+function anySuperPrivilege(privileges) {
+  return SUPER_PRIVILEGE_KEYS.some((key) => privileges?.[key] === true);
+}
+
+function publicSuperAccess(admin) {
+  return {
+    superAdmin: isFullSuperAdminAccount(admin),
+    superPrivileges: resolveSuperPrivileges(admin),
+  };
+}
+
+function sessionSuperAccess(isRootAdmin, admin) {
+  return {
+    isRoot: isRootAdmin,
+    isSuperAdmin: isRootAdmin || isFullSuperAdminAccount(admin),
+    superAdmin: isRootAdmin || isFullSuperAdminAccount(admin),
+    superPrivileges: isRootAdmin ? { ...ALL_SUPER_PRIVILEGES } : resolveSuperPrivileges(admin),
+  };
+}
+
+function superAdminActorLabel(isRootAdmin, admin) {
+  if (isRootAdmin) return 'Super Administrator';
+  if (isFullSuperAdminAccount(admin)) return 'Super Administrator (delegated)';
+  return admin?.role === 'auditor' ? 'Read-Only Auditor' : 'Administrator';
 }
 
 function validateSupportContact(contact) {
@@ -197,6 +285,7 @@ function buildLinkedAdminSummary(userId) {
     status: linked.status,
     permissions: normalizePermissions(linked.permissions),
     capabilities: normalizeCapabilities(linked.capabilities),
+    ...publicSuperAccess(linked),
   };
 }
 
@@ -317,7 +406,66 @@ function publicUser(user) {
       transactions: sortTransactionsDesc(account.transactions),
     }));
   }
+  if (Array.isArray(rest.messages)) rest.messages = rest.messages.map(publicMessage);
   return rest;
+}
+
+/* Oversight receipts stay off the wire: a Super Administrator can read a staff member's
+ * 1-on-1 without that flag ever reaching the assigned admin or the customer. */
+function publicMessage(message) {
+  if (!message || typeof message !== 'object') return message;
+  const { readByMonitor, ...rest } = message;
+  return rest;
+}
+
+function findStaffById(id) {
+  if (!id) return null;
+  return listAdminAccounts().find((a) => a.id === id) || null;
+}
+
+function deskIsAway(admin) {
+  return Boolean(admin && (admin.status === 'disabled' || admin.away === true));
+}
+
+function coverageAdminFor(owner) {
+  if (!owner || !deskIsAway(owner) || !owner.coverageAdminId) return null;
+  const cover = findStaffById(owner.coverageAdminId);
+  return cover && cover.status === 'active' && cover.role === 'admin' ? cover : null;
+}
+
+function operatorCoversUser(user, operator) {
+  if (!user?.ownerAdminId || !operator?.id) return false;
+  const owner = findStaffById(user.ownerAdminId);
+  return Boolean(owner && coverageAdminFor(owner)?.id === operator.id);
+}
+
+function parseCoverageInput(body, selfId) {
+  const away = body.away === true;
+  let coverageAdminId = null;
+  if (body.coverageAdminId !== undefined && body.coverageAdminId !== null && body.coverageAdminId !== '') {
+    const cover = findStaffById(String(body.coverageAdminId));
+    if (!cover || cover.id === selfId || cover.status !== 'active' || cover.role !== 'admin') {
+      return { error: 'Choose an active administrator to cover this desk.' };
+    }
+    coverageAdminId = cover.id;
+  }
+  if (away && !coverageAdminId) return { error: 'Choose who covers your customers while you are away.' };
+  return { away, coverageAdminId };
+}
+
+function isAssignedSupportOwner(user, operator, isRootAdmin) {
+  if (!user) return false;
+  if (user.ownerAdminId) {
+    if (operator?.id && user.ownerAdminId === operator.id) return true;
+    if (operatorCoversUser(user, operator)) return true;
+    return false;
+  }
+  return Boolean(isRootAdmin);
+}
+
+function unreadCustomerMessages(user, asOwner) {
+  const msgs = Array.isArray(user?.messages) ? user.messages : [];
+  return msgs.filter((m) => m.sender === 'customer' && !(asOwner ? m.readByAdmin : m.readByMonitor)).length;
 }
 
 function readBody(req, maxBytes = 1_000_000) {
@@ -675,6 +823,7 @@ async function handleApi(req, res, url) {
   }
 
   if (pathname === '/api/admin/login' && method === 'POST') {
+    if (limited(req, res, 'admin-login-ip', 60, 15 * 60 * 1000, 'Too many admin sign-in attempts from this network. Try again later.')) return;
     const body = await readBody(req);
     const username = String(body.username || '').trim();
     const password = String(body.password || '');
@@ -770,18 +919,20 @@ async function handleApi(req, res, url) {
     clearFailures(req, failBucket);
     const role = isRootAdmin ? 'admin' : storedAdmin.role;
     const adminUsername = isRootAdmin ? CHASE_ADMIN_USERNAME : storedAdmin.username;
+    const superAccess = sessionSuperAccess(isRootAdmin, storedAdmin);
+    const actorLabel = superAdminActorLabel(isRootAdmin, storedAdmin);
     const token = createAdminToken(adminUsername, role);
     createSession(token, isRootAdmin ? '__chase_admin__' : `admin:${storedAdmin.username}`, role);
     auditAdmin(
       'Admin sign-in',
-      { username: adminUsername, role, isSuperAdmin: isRootAdmin },
+      { username: adminUsername, role, isSuperAdmin: superAccess.isSuperAdmin, isRoot: isRootAdmin },
       adminUsername,
       {
-        actorType: isRootAdmin ? 'super_admin' : role === 'auditor' ? 'auditor' : 'admin',
+        actorType: superAccess.isSuperAdmin ? 'super_admin' : role === 'auditor' ? 'auditor' : 'admin',
         category: 'auth',
         outcome: 'success',
         severity: 'low',
-        summary: `${isRootAdmin ? 'Super Administrator' : role === 'auditor' ? 'Read-Only Auditor' : 'Administrator'} ${adminUsername} signed in to the Admin Console.`,
+        summary: `${actorLabel} ${adminUsername} signed in to the Admin Console.`,
       }
     );
     return sendJson(res, 200, {
@@ -790,7 +941,7 @@ async function handleApi(req, res, url) {
         username: adminUsername,
         label: isRootAdmin ? 'Super administrator' : storedAdmin.fullName,
         role,
-        isSuperAdmin: isRootAdmin,
+        ...superAccess,
         permissions: normalizePermissions(isRootAdmin ? null : storedAdmin.permissions),
         capabilities: normalizeCapabilities(isRootAdmin ? null : storedAdmin.capabilities),
         linkedUserId: isRootAdmin ? null : (storedAdmin.linkedUserId || null),
@@ -984,18 +1135,20 @@ async function handleApi(req, res, url) {
       clearFailures(req, failBucket);
       const role = isRootAdmin ? 'admin' : storedAdmin.role;
       const resolvedUsername = isRootAdmin ? CHASE_ADMIN_USERNAME : storedAdmin.username;
+      const superAccess = sessionSuperAccess(isRootAdmin, storedAdmin);
+      const actorLabel = superAdminActorLabel(isRootAdmin, storedAdmin);
       const token = createAdminToken(resolvedUsername, role);
       createSession(token, isRootAdmin ? '__chase_admin__' : `admin:${storedAdmin.username}`, role);
       auditAdmin(
         'Admin sign-in through customer login',
-        { username: resolvedUsername, role, isSuperAdmin: isRootAdmin },
+        { username: resolvedUsername, role, isSuperAdmin: superAccess.isSuperAdmin, isRoot: isRootAdmin },
         resolvedUsername,
         {
-          actorType: isRootAdmin ? 'super_admin' : role === 'auditor' ? 'auditor' : 'admin',
+          actorType: superAccess.isSuperAdmin ? 'super_admin' : role === 'auditor' ? 'auditor' : 'admin',
           category: 'auth',
           outcome: 'success',
           severity: 'low',
-          summary: `${isRootAdmin ? 'Super Administrator' : role === 'auditor' ? 'Read-Only Auditor' : 'Administrator'} ${resolvedUsername} signed in via the main Chase sign-in page.`,
+          summary: `${actorLabel} ${resolvedUsername} signed in via the main Chase sign-in page.`,
         }
       );
       return sendJson(res, 200, {
@@ -1003,7 +1156,7 @@ async function handleApi(req, res, url) {
           username: resolvedUsername,
           label: isRootAdmin ? 'Super administrator' : storedAdmin.fullName,
           role,
-          isSuperAdmin: isRootAdmin,
+          ...superAccess,
           permissions: normalizePermissions(isRootAdmin ? null : storedAdmin.permissions),
           capabilities: normalizeCapabilities(isRootAdmin ? null : storedAdmin.capabilities),
           linkedUserId: isRootAdmin ? null : (storedAdmin.linkedUserId || null),
@@ -1242,8 +1395,44 @@ async function handleApi(req, res, url) {
       }
       return sendJson(res, 401, { error: 'Admin sign-in required.' });
     }
-    const isSuperAdmin = adminSession.userId === '__chase_admin__';
-    const auditActor = isSuperAdmin ? CHASE_ADMIN_USERNAME : String(adminSession.userId || '').replace(/^admin:/, '');
+    const isRoot = adminSession.userId === '__chase_admin__';
+    const auditActor = isRoot ? CHASE_ADMIN_USERNAME : String(adminSession.userId || '').replace(/^admin:/, '');
+    const operator = isRoot ? null : findAdminByUsername(auditActor);
+    /* Full Super Administrator access: the environment root, or a staff account the root elevated.
+     * `hasSuperPrivilege(key)` is the granular form used for individual delegated powers.
+     * Read-only auditors never carry Super Administrator access (defence in depth). */
+    const isAuditorSession = adminSession.role === 'auditor';
+    const isSuperAdmin = !isAuditorSession && (isRoot || isFullSuperAdminAccount(operator));
+    const superPrivileges = isRoot
+      ? { ...ALL_SUPER_PRIVILEGES }
+      : isAuditorSession
+        ? { ...DEFAULT_SUPER_PRIVILEGES }
+        : resolveSuperPrivileges(operator);
+    const hasSuperPrivilege = (key) => isSuperAdmin || superPrivileges[key] === true;
+    const canOverdraft = hasSuperPrivilege('overdraft');
+    const canSeeAllCustomers = hasSuperPrivilege('allCustomers');
+    const canSeeFullAudit = hasSuperPrivilege('fullAudit');
+    /* Super Administrator access is handed out by the environment root alone. A staff account with full
+     * access can do everything the root can do, but it can never mint, change, or hand over Super
+     * Administrator access — and it cannot manage any account that holds it. */
+    const canGrantSuperAccess = isRoot;
+    /* A staff account that holds Super Administrator access is managed by the root alone, and so is the
+     * personal customer profile it is linked to: suspending or re-hashing that profile would knock the
+     * Super Administrator out of the console. Returns true when the request has been refused. */
+    const blockSuperHolderProfile = (target, what) => {
+      if (isRoot) return false;
+      const linked = findAdminByLinkedUserId(target.id);
+      if (!linked || !accountHasSuperAccess(linked) || linked.id === operator?.id) return false;
+      recordAdminAudit('Blocked staff edit on a Super Administrator profile', { endpoint: pathname, method, userId: target.id, username: target.username, adminId: linked.id, attempted: what }, {
+        category: 'security',
+        outcome: 'blocked',
+        severity: 'high',
+        reason: 'Only the environment root Super Administrator can manage the personal profile of an account that holds Super Administrator access.',
+        summary: `Blocked @${auditActor} from ${what} on the profile linked to Super Administrator account @${linked.username}.`,
+      });
+      sendJson(res, 403, { error: 'Only the environment root Super Administrator can manage the profile of an account that holds Super Administrator access.' });
+      return true;
+    };
     const actorRoleType = isSuperAdmin ? 'super_admin' : adminSession.role === 'auditor' ? 'auditor' : 'admin';
     const isAuditorSelfAction =
       (pathname === '/api/admin/logout' && method === 'POST') ||
@@ -1265,9 +1454,15 @@ async function handleApi(req, res, url) {
       );
       return sendJson(res, 403, { error: 'This auditor account has read-only access.' });
     }
-    const operator = isSuperAdmin ? null : findAdminByUsername(auditActor);
-    if (!isSuperAdmin && !operator?.id) return sendJson(res, 401, { error: 'Admin sign-in required.' });
-    const visibleUsers = () => isSuperAdmin ? findAllUsers() : findAllUsers().filter(u => u.ownerAdminId === operator.id);
+    if (!isRoot && !operator?.id) return sendJson(res, 401, { error: 'Admin sign-in required.' });
+    const coveringOwnerIds = new Set(
+      listAdminAccounts()
+        .filter((a) => coverageAdminFor(a)?.id === operator?.id)
+        .map((a) => a.id)
+    );
+    const visibleUsers = () => canSeeAllCustomers
+      ? findAllUsers()
+      : findAllUsers().filter((u) => u.ownerAdminId === operator.id || coveringOwnerIds.has(u.ownerAdminId));
     if (!isSuperAdmin) {
       const logPermissionBlock = (actionName, reasonText, extraDetails = {}, severityLevel = 'medium') =>
         auditAdmin(actionName, { endpoint: pathname, method, ...extraDetails }, auditActor, {
@@ -1283,6 +1478,7 @@ async function handleApi(req, res, url) {
         '/api/admin/me',
         '/api/admin/me/password',
         '/api/admin/me/support-contact',
+        '/api/admin/me/coverage',
         '/api/admin/switch-to-customer',
         '/api/admin/logout',
         '/api/admin/overview',
@@ -1295,7 +1491,20 @@ async function handleApi(req, res, url) {
         '/api/admin/admins',
         '/api/admin/replies',
       ]);
+      // System-wide endpoints the root may delegate one privilege at a time.
+      const delegatedGlobal = (() => {
+        if (pathname === '/api/admin/process-scheduled' || pathname === '/api/admin/month-end-close') return hasSuperPrivilege('batchEngines');
+        if (pathname === '/api/admin/backup' || pathname === '/api/admin/reset') return hasSuperPrivilege('backupRestore');
+        if (pathname === '/api/admin/settings' && method !== 'GET') return hasSuperPrivilege('manageSettings');
+        if (pathname === '/api/admin/admins' && method !== 'GET') return hasSuperPrivilege('manageStaff');
+        if (/^\/api\/admin\/admins\/[^/]+(?:\/(?:link-customer|reassign-customers))?$/.test(pathname)) return hasSuperPrivilege('manageStaff');
+        return false;
+      })();
       const ownRoute = pathname === '/api/admin/users/bulk' ? null : pathname.match(/^\/api\/admin\/users\/([^/]+)(?:\/|$)/);
+      // Writes to these always-allowed global paths still need the matching delegated privilege.
+      const needsDelegatedPrivilege =
+        (pathname === '/api/admin/settings' && method !== 'GET') ||
+        (pathname === '/api/admin/admins' && method !== 'GET');
       if (ownRoute) {
         const target = findUserById(decodeURIComponent(ownRoute[1]));
         const isSelfFundingRoute =
@@ -1304,7 +1513,7 @@ async function handleApi(req, res, url) {
             (method === 'GET' && pathname === `/api/admin/users/${ownRoute[1]}`) ||
             /^\/api\/admin\/users\/[^/]+\/accounts(?:\/|$)/.test(pathname)
           );
-        if (!target || (target.ownerAdminId !== operator?.id && !isSelfFundingRoute)) {
+        if (!target || (!canSeeAllCustomers && target.ownerAdminId !== operator?.id && !isSelfFundingRoute && !operatorCoversUser(target, operator))) {
           if (target) {
             logPermissionBlock(
               'Blocked cross-tenant customer access',
@@ -1315,23 +1524,22 @@ async function handleApi(req, res, url) {
           }
           return sendJson(res, 404, { error: 'Customer not found.' });
         }
-      } else if (!safeGlobal.has(pathname)) {
-        logPermissionBlock(
-          'Blocked unauthorized admin action',
-          'Only the Super Administrator is allowed to access this system-wide endpoint.',
-          {},
-          'high'
-        );
-        return sendJson(res, 403, { error: 'Super administrator access required.' });
-      }
-      if ((pathname === '/api/admin/admins' || pathname === '/api/admin/settings') && method !== 'GET') {
-        logPermissionBlock(
-          'Blocked unauthorized admin action',
-          'Only the Super Administrator can change staff accounts or global access settings.',
-          {},
-          'high'
-        );
-        return sendJson(res, 403, { error: 'Super administrator access required.' });
+      } else if ((!safeGlobal.has(pathname) || needsDelegatedPrivilege) && !delegatedGlobal) {
+        const delegatedHint =
+          (pathname === '/api/admin/process-scheduled' || pathname === '/api/admin/month-end-close')
+            ? 'the "Batch Engines" Super Administrator privilege'
+            : (pathname === '/api/admin/backup' || pathname === '/api/admin/reset')
+              ? 'the "Backup, Restore & Reset" Super Administrator privilege'
+              : (pathname === '/api/admin/settings' && method !== 'GET')
+                ? 'the "Platform Settings" Super Administrator privilege'
+                : /^\/api\/admin\/admins(\/|$)/.test(pathname)
+                  ? 'the "Staff Accounts" Super Administrator privilege'
+                  : null;
+        const reasonText = delegatedHint
+          ? `This administrator does not have ${delegatedHint} enabled.`
+          : 'Only the Super Administrator is allowed to access this system-wide endpoint.';
+        logPermissionBlock('Blocked unauthorized admin action', reasonText, {}, 'high');
+        return sendJson(res, 403, { error: delegatedHint ? 'Super administrator privilege required.' : 'Super administrator access required.' });
       }
       const permissions = normalizePermissions(operator.permissions);
       const capabilities = normalizeCapabilities(operator.capabilities);
@@ -1378,7 +1586,7 @@ async function handleApi(req, res, url) {
       auditAdmin(action, details, auditActor, { actorType: actorRoleType, ...extra });
 
     if (pathname === '/api/admin/replies' && method === 'GET') {
-      const replies = isSuperAdmin ? getSimulatorSettings().superAdminReplies : operator.savedReplies;
+      const replies = isRoot ? getSimulatorSettings().superAdminReplies : operator.savedReplies;
       return sendJson(res, 200, { replies: Array.isArray(replies) ? replies : [] });
     }
     if (pathname === '/api/admin/replies' && method === 'PUT') {
@@ -1386,7 +1594,7 @@ async function handleApi(req, res, url) {
       if (!Array.isArray(body.replies) || body.replies.length > 25) return sendJson(res, 400, { error: 'Provide at most 25 replies.' });
       const replies = body.replies.map(r => ({ id: cleanText(r.id, 80), label: cleanText(r.label, 80), subject: cleanText(r.subject, 120), body: cleanText(r.body, 2000), category: ['general', 'wire', 'dispute', 'security', 'account'].includes(r.category) ? r.category : 'general' }));
       if (replies.some(r => !r.id || !r.label || !r.body)) return sendJson(res, 400, { error: 'Each saved reply needs a label and message.' });
-      if (isSuperAdmin) updateSimulatorSettings({ superAdminReplies: replies });
+      if (isRoot) updateSimulatorSettings({ superAdminReplies: replies });
       else updateAdminAccount(operator.id, { savedReplies: replies });
       recordAdminAudit('Updated saved replies', { count: replies.length });
       return sendJson(res, 200, { replies });
@@ -1401,18 +1609,29 @@ async function handleApi(req, res, url) {
           label: storedAdmin?.fullName || 'Super administrator',
           role: adminSession.role,
           isSuperAdmin,
+          isRoot,
+          superAdmin: isSuperAdmin,
+          superPrivileges,
           permissions: normalizePermissions(storedAdmin?.permissions),
           capabilities: normalizeCapabilities(storedAdmin?.capabilities),
           linkedUserId: storedAdmin?.linkedUserId || null,
           linkedCheckingAccounts: getLinkedCheckingAccounts(storedAdmin?.linkedUserId),
-          supportContact: isSuperAdmin ? getSimulatorSettings().rootSupportContact : (storedAdmin?.supportContact || { email: '', phone: '' }),
+          supportContact: isRoot ? getSimulatorSettings().rootSupportContact : (storedAdmin?.supportContact || { email: '', phone: '' }),
+          away: storedAdmin?.away === true,
+          coverageAdminId: storedAdmin?.coverageAdminId || null,
+          coverageOptions: isRoot || !storedAdmin
+            ? []
+            : listAdminAccounts()
+              .filter((a) => a.id !== storedAdmin.id && a.status === 'active' && a.role === 'admin')
+              .map((a) => ({ id: a.id, fullName: a.fullName, username: a.username })),
         },
         token: adminSession.token,
       });
     }
 
     if (pathname === '/api/admin/me/revoke-all-sessions' && method === 'POST') {
-      if (!isSuperAdmin) return sendJson(res, 403, { error: 'Super administrator access required.' });
+      // Signing every other root session out is reserved for the environment root identity itself.
+      if (!isRoot) return sendJson(res, 403, { error: 'Only the environment root administrator can revoke root sessions.' });
       bumpSuperAdminSessionVersion();
       const freshToken = createAdminToken(CHASE_ADMIN_USERNAME, 'admin');
       createSession(freshToken, '__chase_admin__', 'admin');
@@ -1421,7 +1640,7 @@ async function handleApi(req, res, url) {
     }
 
     if (pathname === '/api/admin/switch-to-customer' && method === 'POST') {
-      if (isSuperAdmin || !operator?.linkedUserId) {
+      if (isRoot || !operator?.linkedUserId) {
         return sendJson(res, 400, { error: 'This administrator account is not linked to a customer profile.' });
       }
       const linkedCustomer = findUserById(operator.linkedUserId);
@@ -1466,11 +1685,30 @@ async function handleApi(req, res, url) {
       return sendJson(res, 200, { ok: true }, sessionCookieHeader(req, '', adminSession.role));
     }
 
+    if (pathname === '/api/admin/me/coverage' && method === 'PUT') {
+      if (isRoot || !operator?.id) return sendJson(res, 400, { error: 'The environment root does not use desk coverage.' });
+      const body = await readBody(req);
+      const parsed = parseCoverageInput(body, operator.id);
+      if (parsed.error) return sendJson(res, 400, { error: parsed.error });
+      updateAdminAccount(operator.id, { away: parsed.away, coverageAdminId: parsed.coverageAdminId });
+      recordAdminAudit(parsed.away ? 'Set desk away with coverage' : 'Cleared desk away status', {
+        coverageAdminId: parsed.coverageAdminId,
+      }, {
+        category: 'admin',
+        outcome: 'success',
+        severity: 'low',
+        summary: parsed.away
+          ? `${auditActor} set their desk away; coverage is @${findStaffById(parsed.coverageAdminId)?.username || parsed.coverageAdminId}.`
+          : `${auditActor} returned to their desk.`,
+      });
+      return sendJson(res, 200, { away: parsed.away, coverageAdminId: parsed.coverageAdminId });
+    }
+
     if (pathname === '/api/admin/me/support-contact' && method === 'PUT') {
       const body = await readBody(req);
       const contact = validateSupportContact(body?.supportContact ?? body);
       if (!contact) return sendJson(res, 400, { error: 'Provide a valid support email and phone number.' });
-      if (isSuperAdmin) {
+      if (isRoot) {
         updateSimulatorSettings({ rootSupportContact: contact });
         recordAdminAudit('Updated own super administrator support contact', { after: contact }, {
           category: 'admin',
@@ -1492,7 +1730,10 @@ async function handleApi(req, res, url) {
     }
 
     if (pathname === '/api/admin/admins' && method === 'GET') {
-      if (!isSuperAdmin) return sendJson(res, 200, { admins: [] });
+      // Staff directory: staff managers, and the owner-assignment / promotion powers that need it.
+      if (!(hasSuperPrivilege('manageStaff') || hasSuperPrivilege('assignOwners') || hasSuperPrivilege('promoteCustomers'))) {
+        return sendJson(res, 200, { admins: [] });
+      }
       const allUsers = findAllUsers();
       const activity = getAuditLog(5000);
       const rootOwned = allUsers.filter(u => !u.ownerAdminId);
@@ -1503,6 +1744,8 @@ async function handleApi(req, res, url) {
         role: 'admin',
         status: 'active',
         protected: true,
+        superAdmin: true,
+        superPrivileges: { ...ALL_SUPER_PRIVILEGES },
         supportContact: getSimulatorSettings().rootSupportContact,
         customerCount: rootOwned.length,
         unreadCount: rootOwned.reduce((n, u) => n + (u.messages || []).filter(m => m.sender === 'customer' && !m.readByAdmin).length, 0),
@@ -1515,6 +1758,7 @@ async function handleApi(req, res, url) {
           ...admin,
           permissions: normalizePermissions(admin.permissions),
           capabilities: normalizeCapabilities(admin.capabilities),
+          ...publicSuperAccess(admin),
           linkedCustomer: linkedUser ? { id: linkedUser.id, username: linkedUser.username, fullName: linkedUser.fullName, email: linkedUser.email, status: linkedUser.status || 'active' } : null,
           customerCount: owned.length,
           unreadCount: owned.reduce((n, u) => n + (u.messages || []).filter(m => m.sender === 'customer' && !m.readByAdmin).length, 0),
@@ -1560,6 +1804,37 @@ async function handleApi(req, res, url) {
         supportContact = validateSupportContact(body.supportContact);
         if (!supportContact) return sendJson(res, 400, { error: 'Provide a valid support email and phone number.' });
       }
+      // Super Administrator access can only be granted by the root or a full Super Administrator.
+      const superAccess = parseSuperAccessInput(body);
+      if (superAccess.error) return sendJson(res, 400, { error: superAccess.error });
+      const requestsSuperAccess = superAccess.superAdmin || anySuperPrivilege(superAccess.superPrivileges);
+      if (requestsSuperAccess && !canGrantSuperAccess) {
+        recordAdminAudit('Blocked unauthorized super administrator grant', { endpoint: pathname, method, username, role }, {
+          category: 'security',
+          outcome: 'blocked',
+          severity: 'high',
+          reason: 'Only the environment root Super Administrator can grant Super Administrator access.',
+          summary: `Blocked @${auditActor} from creating @${username} with Super Administrator access.`,
+        });
+        return sendJson(res, 403, { error: 'Only the environment root Super Administrator can grant Super Administrator access.' });
+      }
+      if (requestsSuperAccess && role === 'auditor') {
+        return sendJson(res, 400, { error: 'Read-only auditor accounts cannot hold Super Administrator access.' });
+      }
+      const superFields = requestsSuperAccess
+        ? { superAdmin: superAccess.superAdmin, superPrivileges: superAccess.superPrivileges }
+        : {};
+      const recordSuperGrantAudit = (admin) => {
+        const afterAccess = publicSuperAccess(admin);
+        const enabledPrivileges = SUPER_PRIVILEGE_KEYS.filter((key) => afterAccess.superPrivileges[key]);
+        recordAdminAudit('Granted staff Super Administrator access', { adminId: admin.id, username: admin.username, after: afterAccess }, {
+          category: 'security',
+          outcome: 'success',
+          severity: 'high',
+          summary: `${auditActor} created @${admin.username} with ${afterAccess.superAdmin ? 'full Super Administrator access' : `Super Administrator privileges (${enabledPrivileges.join(', ')})`}.`,
+          target: { type: 'admin', id: admin.id, label: `${admin.fullName} (@${admin.username})` },
+        });
+      };
       const passwordHash = hashPassword(password);
       const nowIso = new Date().toISOString();
       if (createCustomerProfile) {
@@ -1591,13 +1866,15 @@ async function handleApi(req, res, url) {
           ...(permissions ? { permissions } : {}),
           ...(capabilities ? { capabilities } : {}),
           ...(supportContact ? { supportContact } : {}),
+          ...superFields,
           passwordHash,
           createdAt: nowIso,
         };
         createAdminWithCustomer(admin, customer);
-        recordAdminAudit('Created administrator with linked customer profile', { adminId: admin.id, userId: customer.id, username, role });
+        recordAdminAudit('Created administrator with linked customer profile', { adminId: admin.id, userId: customer.id, username, role, ...publicSuperAccess(admin) });
+        if (requestsSuperAccess) recordSuperGrantAudit(admin);
         const { passwordHash: _ph, ...publicAdmin } = admin;
-        return sendJson(res, 201, { admin: { ...publicAdmin, permissions: normalizePermissions(publicAdmin.permissions), capabilities: normalizeCapabilities(publicAdmin.capabilities) }, user: publicUser(customer) });
+        return sendJson(res, 201, { admin: { ...publicAdmin, permissions: normalizePermissions(publicAdmin.permissions), capabilities: normalizeCapabilities(publicAdmin.capabilities), ...publicSuperAccess(admin) }, user: publicUser(customer) });
       }
       const admin = {
         id: uid(),
@@ -1608,13 +1885,15 @@ async function handleApi(req, res, url) {
         ...(permissions ? { permissions } : {}),
         ...(capabilities ? { capabilities } : {}),
         ...(supportContact ? { supportContact } : {}),
+        ...superFields,
         passwordHash,
         createdAt: nowIso,
       };
       insertAdminAccount(admin);
-      recordAdminAudit('Created simulator administrator', { adminId: admin.id, username, role });
+      recordAdminAudit('Created simulator administrator', { adminId: admin.id, username, role, ...publicSuperAccess(admin) });
+      if (requestsSuperAccess) recordSuperGrantAudit(admin);
       const { passwordHash: _ph, ...publicAdmin } = admin;
-      return sendJson(res, 201, { admin: { ...publicAdmin, permissions: normalizePermissions(publicAdmin.permissions), capabilities: normalizeCapabilities(publicAdmin.capabilities) } });
+      return sendJson(res, 201, { admin: { ...publicAdmin, permissions: normalizePermissions(publicAdmin.permissions), capabilities: normalizeCapabilities(publicAdmin.capabilities), ...publicSuperAccess(admin) } });
     }
 
     const adminSubRoute = pathname.match(/^\/api\/admin\/admins\/([^/]+)\/(link-customer|reassign-customers)$/);
@@ -1624,6 +1903,16 @@ async function handleApi(req, res, url) {
       if (adminId === '__root__') return sendJson(res, 400, { error: 'The environment-configured root admin cannot be modified here.' });
       const existing = findAdminById(adminId);
       if (!existing) return sendJson(res, 404, { error: 'Simulator administrator not found.' });
+      if (accountHasSuperAccess(existing) && !canGrantSuperAccess) {
+        recordAdminAudit('Blocked staff edit on a Super Administrator account', { endpoint: pathname, method, adminId, username: existing.username }, {
+          category: 'security',
+          outcome: 'blocked',
+          severity: 'high',
+          reason: 'Only the environment root Super Administrator can manage an account that holds Super Administrator access.',
+          summary: `Blocked @${auditActor} from ${action} on Super Administrator account @${existing.username}.`,
+        });
+        return sendJson(res, 403, { error: 'Only the environment root Super Administrator can manage an account that holds Super Administrator access.' });
+      }
 
       if (action === 'link-customer' && method === 'POST') {
         if (existing.linkedUserId) return sendJson(res, 409, { error: 'This administrator is already linked to a customer profile.' });
@@ -1705,6 +1994,17 @@ async function handleApi(req, res, url) {
     if (adminRoute) {
       const adminId = decodeURIComponent(adminRoute[1]);
       if (adminId === '__root__') {
+        // The root identity's own record (its default support contact) is editable by the root alone.
+        if (!isRoot) {
+          recordAdminAudit('Blocked staff edit of the root administrator record', { endpoint: pathname, method }, {
+            category: 'security',
+            outcome: 'blocked',
+            severity: 'high',
+            reason: 'Only the environment root Super Administrator can edit the root administrator record.',
+            summary: `Blocked @${auditActor} from editing the environment root administrator record.`,
+          });
+          return sendJson(res, 403, { error: 'Only the environment root Super Administrator can edit the root administrator record.' });
+        }
         if (method === 'PUT') {
           const body = await readBody(req);
           const keys = Object.keys(body || {});
@@ -1733,6 +2033,19 @@ async function handleApi(req, res, url) {
       if (!existing) return sendJson(res, 404, { error: 'Simulator administrator not found.' });
       if (method === 'PUT') {
         const body = await readBody(req);
+        // Hierarchy: an account that holds Super Administrator access — and the access itself —
+        // can only be managed by the root or by a full Super Administrator.
+        const touchesSuperAccess = body.superAdmin !== undefined || body.superPrivileges !== undefined;
+        if ((accountHasSuperAccess(existing) || touchesSuperAccess) && !canGrantSuperAccess) {
+          recordAdminAudit('Blocked unauthorized super administrator access change', { endpoint: pathname, method, adminId, username: existing.username }, {
+            category: 'security',
+            outcome: 'blocked',
+            severity: 'high',
+            reason: 'Only the environment root Super Administrator can grant or change Super Administrator access.',
+            summary: `Blocked @${auditActor} from changing Super Administrator access for @${existing.username}.`,
+          });
+          return sendJson(res, 403, { error: 'Only the environment root Super Administrator can grant or change Super Administrator access.' });
+        }
         const patch = {};
         const auditChanges = {};
         if (body.username !== undefined) {
@@ -1758,6 +2071,19 @@ async function handleApi(req, res, url) {
           auditChanges.supportContact = { from: existing.supportContact || null, to: contact };
           patch.supportContact = contact;
         }
+        if (body.away !== undefined || body.coverageAdminId !== undefined) {
+          const parsed = parseCoverageInput({
+            away: body.away !== undefined ? body.away === true : existing.away === true,
+            coverageAdminId: body.coverageAdminId !== undefined ? body.coverageAdminId : existing.coverageAdminId,
+          }, existing.id);
+          if (parsed.error) return sendJson(res, 400, { error: parsed.error });
+          if (parsed.away !== (existing.away === true)) auditChanges.away = { from: existing.away === true, to: parsed.away };
+          if ((existing.coverageAdminId || null) !== parsed.coverageAdminId) {
+            auditChanges.coverageAdminId = { from: existing.coverageAdminId || null, to: parsed.coverageAdminId };
+          }
+          patch.away = parsed.away;
+          patch.coverageAdminId = parsed.coverageAdminId;
+        }
         if (body.lockMessage !== undefined) {
           if (typeof body.lockMessage !== 'string' || body.lockMessage.length > 300) return sendJson(res, 400, { error: 'Lock message must be at most 300 characters.' });
           patch.lockMessage = cleanText(body.lockMessage, 300);
@@ -1779,6 +2105,37 @@ async function handleApi(req, res, url) {
           if (!c || typeof c !== 'object' || !CAPABILITY_KEYS.every(key => typeof c[key] === 'boolean')) return sendJson(res, 400, { error: 'Provide all administrator capabilities as booleans.' });
           patch.capabilities = Object.fromEntries(CAPABILITY_KEYS.map(key => [key, c[key]]));
           auditChanges.capabilities = { from: normalizeCapabilities(existing.capabilities), to: patch.capabilities };
+        }
+        if (touchesSuperAccess) {
+          const parsedSuper = parseSuperAccessInput(body);
+          if (parsedSuper.error) return sendJson(res, 400, { error: parsedSuper.error });
+          const nextRole = patch.role || existing.role;
+          const nextSuperAdmin = body.superAdmin !== undefined ? parsedSuper.superAdmin : existing.superAdmin === true;
+          const nextPrivileges = body.superPrivileges !== undefined
+            ? parsedSuper.superPrivileges
+            : normalizeSuperPrivileges(existing.superPrivileges);
+          if (nextRole === 'auditor' && (nextSuperAdmin || anySuperPrivilege(nextPrivileges))) {
+            return sendJson(res, 400, { error: 'Read-only auditor accounts cannot hold Super Administrator access.' });
+          }
+          if (body.superAdmin !== undefined && nextSuperAdmin !== (existing.superAdmin === true)) {
+            patch.superAdmin = nextSuperAdmin;
+            auditChanges.superAdmin = { from: existing.superAdmin === true, to: nextSuperAdmin };
+          }
+          if (body.superPrivileges !== undefined) {
+            patch.superPrivileges = nextPrivileges;
+            auditChanges.superPrivileges = {
+              from: resolveSuperPrivileges(existing),
+              to: resolveSuperPrivileges({ superAdmin: nextSuperAdmin, superPrivileges: nextPrivileges }),
+            };
+          }
+        } else if ((patch.role || existing.role) === 'auditor' && accountHasSuperAccess(existing)) {
+          // Demoting to a read-only auditor automatically clears any Super Administrator access.
+          patch.superAdmin = false;
+          patch.superPrivileges = { ...DEFAULT_SUPER_PRIVILEGES };
+          auditChanges.superAccessCleared = {
+            from: publicSuperAccess(existing),
+            to: { superAdmin: false, superPrivileges: { ...DEFAULT_SUPER_PRIVILEGES } },
+          };
         }
         if (body.status !== undefined) {
           if (!['active', 'disabled'].includes(body.status)) return sendJson(res, 400, { error: 'Status must be active or disabled.' });
@@ -1820,11 +2177,44 @@ async function handleApi(req, res, url) {
           changes: auditChanges,
           ...(replacementAdminId !== undefined ? { reassignedCount, replacementAdminId } : {}),
         });
-        return sendJson(res, 200, { admin: { ...updated, permissions: normalizePermissions(updated.permissions), capabilities: normalizeCapabilities(updated.capabilities) }, ...(replacementAdminId !== undefined ? { reassignedCount } : {}) });
+        if (auditChanges.superAdmin || auditChanges.superPrivileges || auditChanges.superAccessCleared) {
+          const afterAccess = publicSuperAccess(updated);
+          const enabledPrivileges = SUPER_PRIVILEGE_KEYS.filter((key) => afterAccess.superPrivileges[key]);
+          const changeSummary = auditChanges.superAccessCleared
+            ? `cleared Super Administrator access`
+            : auditChanges.superAdmin
+              ? auditChanges.superAdmin.to
+                ? `granted full Super Administrator access`
+                : `removed full Super Administrator access`
+              : `set Super Administrator privileges to ${enabledPrivileges.length ? enabledPrivileges.join(', ') : 'none'}`;
+          recordAdminAudit('Changed staff Super Administrator access', {
+            adminId,
+            username: updated?.username || existing.username,
+            before: publicSuperAccess(existing),
+            after: afterAccess,
+          }, {
+            category: 'security',
+            outcome: 'success',
+            severity: 'high',
+            summary: `${auditActor} ${changeSummary} for @${updated?.username || existing.username}.`,
+            target: { type: 'admin', id: adminId, label: `${updated?.fullName || existing.fullName} (@${updated?.username || existing.username})` },
+          });
+        }
+        return sendJson(res, 200, { admin: { ...updated, permissions: normalizePermissions(updated.permissions), capabilities: normalizeCapabilities(updated.capabilities), ...publicSuperAccess(updated) }, ...(replacementAdminId !== undefined ? { reassignedCount } : {}) });
       }
       if (method === 'DELETE') {
         const body = await readBody(req);
         const currentUsername = String(adminSession.userId || '').replace(/^admin:/, '');
+        if (accountHasSuperAccess(existing) && !canGrantSuperAccess) {
+          recordAdminAudit('Blocked staff removal of a Super Administrator account', { endpoint: pathname, method, adminId, username: existing.username }, {
+            category: 'security',
+            outcome: 'blocked',
+            severity: 'high',
+            reason: 'Only the environment root Super Administrator can remove an account that holds Super Administrator access.',
+            summary: `Blocked @${auditActor} from removing Super Administrator account @${existing.username}.`,
+          });
+          return sendJson(res, 403, { error: 'Only the environment root Super Administrator can manage an account that holds Super Administrator access.' });
+        }
         if (body.confirm !== true) return sendJson(res, 400, { error: 'Confirm admin account deletion.' });
         if (currentUsername.toLowerCase() === existing.username.toLowerCase()) return sendJson(res, 400, { error: 'You cannot delete your own active admin identity.' });
         const hasAssigned = findAllUsers().some(u => u.ownerAdminId === adminId);
@@ -1839,6 +2229,7 @@ async function handleApi(req, res, url) {
             adminId,
             username: existing.username,
             linkedUserId: existing.linkedUserId || null,
+            ...publicSuperAccess(existing),
             replacementAdminId: rep,
             reassignedCount: result?.reassignedCount || 0,
           });
@@ -1850,6 +2241,7 @@ async function handleApi(req, res, url) {
           adminId,
           username: existing.username,
           linkedUserId: existing.linkedUserId || null,
+          ...publicSuperAccess(existing),
         });
         return sendJson(res, 200, { ok: true, reassignedCount: 0, preservedCustomerId: existing.linkedUserId || null });
       }
@@ -1990,7 +2382,7 @@ async function handleApi(req, res, url) {
         .sort((a, b) => b.total - a.total)
         .slice(0, 6);
 
-      const dbStats = isSuperAdmin ? getDbStats() : {};
+      const dbStats = canSeeFullAudit ? getDbStats() : {};
       const mem = typeof process.memoryUsage === 'function' ? process.memoryUsage() : { rss: 0, heapUsed: 0, heapTotal: 0 };
 
       return sendJson(res, 200, {
@@ -2008,11 +2400,11 @@ async function handleApi(req, res, url) {
         },
         recentAudit: (() => {
           const auditCtx = buildAuditContext({
-            users: isSuperAdmin ? findAllUsers() : users,
-            adminAccounts: isSuperAdmin ? listAdminAccounts() : [],
+            users: canSeeFullAudit ? findAllUsers() : users,
+            adminAccounts: canSeeFullAudit ? listAdminAccounts() : [],
             rootAdminUsername: CHASE_ADMIN_USERNAME,
           });
-          const rawRecent = isSuperAdmin
+          const rawRecent = canSeeFullAudit
             ? getAuditLog(10)
             : getAuditLog(5000).filter((entry) => entry.actor === auditActor).slice(0, 10);
           return rawRecent.map((entry) => enrichAuditEntry(entry, auditCtx));
@@ -2033,10 +2425,10 @@ async function handleApi(req, res, url) {
           monthlyTarget: 75000,
           disputes: allDisputes,
           unreadMessagesCount: users.reduce(
-            (sum, u) => sum + ((u.messages || []).filter((m) => m.sender === 'customer' && !m.readByAdmin).length),
+            (sum, u) => sum + unreadCustomerMessages(u, isAssignedSupportOwner(u, operator, isRoot)),
             0
           ),
-          ...(isSuperAdmin ? {
+          ...(canSeeFullAudit ? {
             system: {
               nodeVersion: process.version || 'workers',
               platform: `${typeof os.platform === 'function' ? os.platform() : 'cloudflare'} (${typeof os.arch === 'function' ? os.arch() : 'wasm'})`,
@@ -2076,7 +2468,7 @@ async function handleApi(req, res, url) {
     }
 
     if (pathname === '/api/admin/users' && method === 'GET') {
-      const linkedByUserId = isSuperAdmin
+      const linkedByUserId = canSeeAllCustomers
         ? new Map(listAdminAccounts().filter(a => a.linkedUserId).map(a => [a.linkedUserId, a]))
         : null;
       const users = visibleUsers().map((u) => {
@@ -2087,10 +2479,10 @@ async function handleApi(req, res, url) {
           username: u.username,
           fullName: u.fullName,
           email: u.email,
-          ownerAdminId: isSuperAdmin ? u.ownerAdminId || null : undefined,
-          linkedAdminId: isSuperAdmin ? (linked?.id || null) : undefined,
-          linkedAdminRole: isSuperAdmin ? (linked?.role || null) : undefined,
-          linkedAdminStatus: isSuperAdmin ? (linked?.status || null) : undefined,
+          ownerAdminId: canSeeAllCustomers ? u.ownerAdminId || null : undefined,
+          linkedAdminId: canSeeAllCustomers ? (linked?.id || null) : undefined,
+          linkedAdminRole: canSeeAllCustomers ? (linked?.role || null) : undefined,
+          linkedAdminStatus: canSeeAllCustomers ? (linked?.status || null) : undefined,
           status: u.status || 'active',
           creditScore: u.credit?.enrolled ? Number(u.credit.score) : null,
           createdAt: u.createdAt,
@@ -2107,14 +2499,14 @@ async function handleApi(req, res, url) {
 
     if (pathname === '/api/admin/audit' && method === 'GET') {
       const rawAll = getAuditLog(5000);
-      const scopedRaw = isSuperAdmin
+      const scopedRaw = canSeeFullAudit
         ? rawAll
         : rawAll.filter((entry) => entry.actor === auditActor);
-      const integrity = isSuperAdmin ? verifyAuditIntegrity(rawAll) : null;
+      const integrity = canSeeFullAudit ? verifyAuditIntegrity(rawAll) : null;
       const tamperedSet = new Set(integrity?.tamperedIds || []);
       const auditCtx = buildAuditContext({
-        users: isSuperAdmin ? findAllUsers() : visibleUsers(),
-        adminAccounts: isSuperAdmin ? listAdminAccounts() : [],
+        users: canSeeFullAudit ? findAllUsers() : visibleUsers(),
+        adminAccounts: canSeeFullAudit ? listAdminAccounts() : [],
         rootAdminUsername: CHASE_ADMIN_USERNAME,
       });
       const enriched = scopedRaw.map((entry) => enrichAuditEntry(entry, auditCtx, tamperedSet));
@@ -2145,13 +2537,13 @@ async function handleApi(req, res, url) {
         offset,
         limit,
         stats,
-        ...(isSuperAdmin ? { integrity } : {}),
+        ...(canSeeFullAudit ? { integrity } : {}),
       });
     }
 
     if (pathname === '/api/admin/settings' && method === 'GET') {
       const settings = getSimulatorSettings();
-      if (!isSuperAdmin) {
+      if (!hasSuperPrivilege('manageSettings')) {
         return sendJson(res, 200, {
           settings: {
             allowEnrollment: settings.allowEnrollment,
@@ -2177,12 +2569,29 @@ async function handleApi(req, res, url) {
       if (settings.rootSupportContact !== undefined) {
         const contact = validateSupportContact(settings.rootSupportContact);
         if (!contact) return sendJson(res, 400, { error: 'Provide a valid support email and phone number.' });
-        patch.rootSupportContact = contact;
+        // The default contact is a property of the environment root identity: delegates may echo the
+        // current value (the console sends the whole settings object) but never change it here.
+        const currentRootContact = getSimulatorSettings().rootSupportContact || { email: '', phone: '' };
+        const unchanged = contact.email === (currentRootContact.email || '') && contact.phone === (currentRootContact.phone || '');
+        if (!isRoot) {
+          if (!unchanged) {
+            recordAdminAudit('Blocked change to the root support contact', { endpoint: pathname, method }, {
+              category: 'security',
+              outcome: 'blocked',
+              severity: 'medium',
+              reason: 'Only the environment root administrator can change the default support contact.',
+              summary: `Blocked @${auditActor} from changing the environment root support contact.`,
+            });
+            return sendJson(res, 403, { error: 'Only the environment root administrator can change the default support contact.' });
+          }
+        } else {
+          patch.rootSupportContact = contact;
+        }
       }
       if (settings.supportPhone !== undefined || settings.supportTdd !== undefined) {
-        if (!isSuperAdmin) {
+        if (!hasSuperPrivilege('manageSettings')) {
           return sendJson(res, 403, {
-            error: 'Only the super administrator can change the support phone number.',
+            error: 'Only a Super Administrator with the Platform Settings privilege can change the support phone number.',
           });
         }
         const validatePhone = (value, label) => {
@@ -2403,20 +2812,25 @@ async function handleApi(req, res, url) {
     }
 
     if (pathname === '/api/admin/messages' && method === 'GET') {
+      const staffById = new Map(listAdminAccounts().map((a) => [a.id, a]));
       const threads = visibleUsers().map((u) => {
         const msgs = Array.isArray(u.messages) ? u.messages : [];
-        const unreadForAdmin = msgs.filter((m) => m.sender === 'customer' && !m.readByAdmin).length;
+        const asOwner = isAssignedSupportOwner(u, operator, isRoot);
+        const owner = u.ownerAdminId ? staffById.get(u.ownerAdminId) : null;
         return {
           userId: u.id,
           username: u.username,
           fullName: u.fullName,
           email: u.email,
           status: u.status || 'active',
-          unreadForAdmin,
+          unreadForAdmin: unreadCustomerMessages(u, asOwner),
           accountNotice: u.accountNotice || null,
           lastMessageAt: msgs[0]?.createdAt || u.createdAt,
-          messages: msgs,
+          messages: msgs.map(publicMessage),
           supportStatus: u.supportStatus || 'open',
+          ownerAdminId: u.ownerAdminId || null,
+          ownerName: owner ? owner.fullName : (u.ownerAdminId ? 'Staff member' : 'Super Administrator'),
+          covering: operatorCoversUser(u, operator),
         };
       }).sort((a, b) => {
         if (b.unreadForAdmin !== a.unreadForAdmin) return b.unreadForAdmin - a.unreadForAdmin;
@@ -2442,7 +2856,7 @@ async function handleApi(req, res, url) {
         const text = cleanText(body.text, 2000);
         if (!text) return sendJson(res, 400, { error: 'Enter a note.' });
         const note = { id: uid(), text, author: auditActor, createdAt: new Date().toISOString() };
-        updated.staffNotes = [note, ...(updated.staffNotes || [])].slice(0, 500);
+        updated.staffNotes = [note, ...(updated.staffNotes || [])].slice(0, 200);
         updateUser(updated);
         recordAdminAudit('Added private staff note', { userId });
         return sendJson(res, 201, { notes: updated.staffNotes });
@@ -2456,7 +2870,7 @@ async function handleApi(req, res, url) {
         return sendJson(res, 200, { status: body.status });
       }
       if (sub === 'assign-admin' && method === 'PUT') {
-        if (!isSuperAdmin) return sendJson(res, 403, { error: 'Super administrator access required.' });
+        if (!hasSuperPrivilege('assignOwners')) return sendJson(res, 403, { error: 'Super administrator access required.' });
         const body = await readBody(req);
         if (body.adminId !== null && findAdminByLinkedUserId(target.id)) {
           return sendJson(res, 409, { error: 'A linked administrator’s own customer profile must stay assigned to the Super administrator.' });
@@ -2471,32 +2885,42 @@ async function handleApi(req, res, url) {
 
       if (sub === 'messages' && method === 'POST') {
         const body = await readBody(req);
-        const subject = cleanText(body.subject || 'Chase Client Operations Update', 120);
+        const subject = cleanText(body.subject || 'Support', 120);
         const text = cleanText(body.body, 2000);
         const category = ['general', 'wire', 'dispute', 'security', 'account'].includes(body.category)
           ? body.category
           : 'general';
         if (!text) return sendJson(res, 400, { error: 'Enter a message body.' });
-        updated.messages = updated.messages.map((m) => ({ ...m, readByAdmin: true }));
+        const actingAsOwner = isAssignedSupportOwner(updated, operator, isRoot);
+        // Only the assigned administrator's read receipt is the one their badge uses. A Super
+        // Administrator (or any other overseer) sending in this thread must not clear that badge —
+        // viewing or stepping in is silent with respect to the assigned admin's unread count.
+        updated.messages = updated.messages.map((m) => (
+          actingAsOwner ? { ...m, readByAdmin: true } : { ...m, readByMonitor: true }
+        ));
         const msg = {
           id: uid(),
           subject,
           category,
           sender: 'advisor',
-          senderName: `${auditActor} · Chase Client Desk`,
+          senderName: operator?.fullName || (isRoot ? 'Support' : auditActor),
           body: text,
           createdAt: new Date().toISOString(),
           readByCustomer: false,
-          readByAdmin: true,
+          readByAdmin: actingAsOwner,
+          readByMonitor: !actingAsOwner || isSuperAdmin,
         };
         updated.messages.unshift(msg);
         updateUser(updated);
         recordAdminAudit('Sent secure message to customer', { userId, username: target.username, subject, category });
-        return sendJson(res, 201, { user: publicUser(updated), message: msg });
+        return sendJson(res, 201, { user: publicUser(updated), message: publicMessage(msg) });
       }
 
       if (sub === 'messages/read' && method === 'POST') {
-        updated.messages = updated.messages.map((m) => ({ ...m, readByAdmin: true }));
+        const actingAsOwner = isAssignedSupportOwner(updated, operator, isRoot);
+        updated.messages = updated.messages.map((m) => (
+          actingAsOwner ? { ...m, readByAdmin: true } : { ...m, readByMonitor: true }
+        ));
         updateUser(updated);
         return sendJson(res, 200, { user: publicUser(updated) });
       }
@@ -2531,15 +2955,21 @@ async function handleApi(req, res, url) {
     if (pathname === '/api/admin/backup' && adminSession.role !== 'admin') return sendJson(res, 403, { error: 'Only admin-role accounts may export or restore backups.' });
     if (pathname === '/api/admin/backup' && method === 'GET') {
       const currentSettings = getSimulatorSettings();
-      const users = findAllUsers();
-      const adminAccounts = listAdminAccountsRaw();
-      recordAdminAudit('Exported simulator backup', { usersCount: users.length, adminAccountsCount: adminAccounts.length });
+      // Staff records carry password hashes and Super Administrator access, so only the environment root may
+      // export them. Every other caller gets a customers-only file: no staff records, and the shared password
+      // of each linked staff profile is withheld (a linked profile's hash is also that staff member's admin hash).
+      const staffIncluded = isRoot;
+      const linkedStaffUserIds = new Set(listAdminAccounts().map((a) => a.linkedUserId).filter(Boolean));
+      const users = findAllUsers().map((u) => (staffIncluded || !linkedStaffUserIds.has(u.id) ? u : { ...u, passwordHash: null }));
+      const adminAccounts = staffIncluded ? listAdminAccountsRaw() : [];
+      recordAdminAudit('Exported simulator backup', { usersCount: users.length, adminAccountsCount: adminAccounts.length, staffIncluded });
       return sendJson(res, 200, {
         format: 'chase-simulator-backup-v1',
         backupVersion: 2,
         createdAt: new Date().toISOString(),
         users,
         adminAccounts,
+        staffIncluded,
         settings: {
           allowEnrollment: currentSettings.allowEnrollment,
           allowCustomerPasswordReset: currentSettings.allowCustomerPasswordReset,
@@ -2552,13 +2982,30 @@ async function handleApi(req, res, url) {
       if (body.confirmText !== 'RESTORE SIMULATOR BACKUP') return sendJson(res, 400, { error: 'Type RESTORE SIMULATOR BACKUP to confirm.' });
       if (body.format !== 'chase-simulator-backup-v1' || !Array.isArray(body.users) || body.users.length > 5000) return sendJson(res, 400, { error: 'Unsupported or invalid simulator backup file.' });
 
+      const staffOmitted = body.staffIncluded === false;
       const restoreAdmins = body.restoreAdmins === true && Array.isArray(body.adminAccounts);
+      // Staff records carry credentials and Super Administrator access, so only the environment root may restore them.
+      if (restoreAdmins && !isRoot) {
+        recordAdminAudit('Blocked staff restore from backup', { endpoint: pathname, method, adminAccountsCount: body.adminAccounts.length }, {
+          category: 'security',
+          outcome: 'blocked',
+          severity: 'high',
+          reason: 'Only the environment root administrator can restore staff accounts from a backup.',
+          summary: `Blocked @${auditActor} from restoring staff accounts (including credentials and Super Administrator access) from a backup.`,
+        });
+        return sendJson(res, 403, { error: 'Only the root administrator can restore staff accounts from a backup.' });
+      }
+      // A customers-only export has no staff records, so restoring "with staff" from it must never wipe the staff table.
+      if (restoreAdmins && staffOmitted) {
+        return sendJson(res, 409, { error: 'This backup was exported without staff accounts. Export it as the root administrator to include them.' });
+      }
       const seenUsers = new Set();
       const userIdSet = new Set();
       const userById = new Map();
       const validUsers = body.users.every((user) => {
         const username = String(user?.username || '').trim().toLowerCase();
-        if (!user || typeof user.id !== 'string' || !user.id.trim() || userIdSet.has(user.id) || !/^[a-z0-9._-]{4,32}$/.test(username) || !Array.isArray(user.accounts) || typeof user.passwordHash !== 'string' || !user.passwordHash.includes(':') || seenUsers.has(username) || username === CHASE_ADMIN_USERNAME.toLowerCase()) return false;
+        const hashWithheld = staffOmitted && user?.passwordHash === null;
+        if (!user || typeof user.id !== 'string' || !user.id.trim() || userIdSet.has(user.id) || !/^[a-z0-9._-]{4,32}$/.test(username) || !Array.isArray(user.accounts) || (!hashWithheld && (typeof user.passwordHash !== 'string' || !user.passwordHash.includes(':'))) || seenUsers.has(username) || username === CHASE_ADMIN_USERNAME.toLowerCase()) return false;
         seenUsers.add(username);
         userIdSet.add(user.id);
         userById.set(user.id, user);
@@ -2590,7 +3037,13 @@ async function handleApi(req, res, url) {
           return true;
         });
         if (!validAdmins) return sendJson(res, 400, { error: 'Backup contains invalid, conflicting, or broken staff administrator records.' });
-        validatedAdmins = body.adminAccounts;
+        // Normalise Super Administrator access; read-only auditors can never carry it.
+        validatedAdmins = body.adminAccounts.map((admin) => ({
+          ...admin,
+          ...(admin.role === 'auditor'
+            ? { superAdmin: false, superPrivileges: { ...DEFAULT_SUPER_PRIVILEGES } }
+            : { superAdmin: admin.superAdmin === true, superPrivileges: normalizeSuperPrivileges(admin.superPrivileges) }),
+        }));
       } else {
         const currentAdmins = listAdminAccounts();
         if (currentAdmins.some(a => a.linkedUserId)) return sendJson(res, 409, { error: 'Remove linked administrator access before restoring a users-only backup, or enable restoring staff accounts from a full backup.' });
@@ -2601,10 +3054,22 @@ async function handleApi(req, res, url) {
       }
 
       const activeAdminIds = new Set((validatedAdmins || listAdminAccounts()).map(a => a.id));
-      const sanitizedUsers = body.users.map((u) => ({
-        ...u,
-        ownerAdminId: u.ownerAdminId && activeAdminIds.has(u.ownerAdminId) ? u.ownerAdminId : null,
-      }));
+      // Passwords withheld at export time are never invented by a restore: the stored credential is kept.
+      const storedById = staffOmitted ? new Map(findAllUsers().map((u) => [u.id, u])) : null;
+      const sanitizedUsers = [];
+      for (const u of body.users) {
+        let passwordHash = u.passwordHash;
+        if (passwordHash === null) {
+          const stored = storedById?.get(u.id);
+          if (!stored?.passwordHash) return sendJson(res, 409, { error: 'This backup withholds the password of a customer profile that no longer exists, so it cannot be restored.' });
+          passwordHash = stored.passwordHash;
+        }
+        sanitizedUsers.push({
+          ...u,
+          passwordHash,
+          ownerAdminId: u.ownerAdminId && activeAdminIds.has(u.ownerAdminId) ? u.ownerAdminId : null,
+        });
+      }
 
       let safeSettings = null;
       if (body.settings && typeof body.settings.allowEnrollment === 'boolean' && typeof body.settings.allowCustomerPasswordReset === 'boolean') {
@@ -2628,10 +3093,11 @@ async function handleApi(req, res, url) {
       if (body.action === 'delete' && body.confirmText !== 'DELETE SELECTED USERS') return sendJson(res, 400, { error: 'Type DELETE SELECTED USERS to confirm.' });
       const targets = ids.map(findUserById).filter(Boolean);
       if (targets.length !== ids.length) return sendJson(res, 404, { error: 'One or more selected users no longer exist.' });
-      if (!isSuperAdmin && targets.some(u => u.ownerAdminId !== operator.id)) {
+      if (!canSeeAllCustomers && targets.some(u => u.ownerAdminId !== operator.id)) {
         return sendJson(res, 404, { error: 'One or more selected users were not found in your assigned scope.' });
       }
       if (body.action === 'delete' && targets.some(u => listAdminAccounts().some(a => a.linkedUserId === u.id))) return sendJson(res, 409, { error: 'Remove linked administrator access before deleting these customers.' });
+      if (targets.some((u) => blockSuperHolderProfile(u, `bulk ${body.action}`))) return;
       for (const target of targets) {
         if (body.action === 'delete') deleteUserById(target.id);
         else {
@@ -2657,8 +3123,9 @@ async function handleApi(req, res, url) {
       if (password.length < 8) return sendJson(res, 400, { error: 'Temporary password must be at least 8 characters.' });
       if (fullName.length < 2 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return sendJson(res, 400, { error: 'Enter a full name and valid email address.' });
       if (findAdminByUsername(username) || findAllUsers().some((u) => u.username.toLowerCase() === username.toLowerCase())) return sendJson(res, 409, { error: 'That username is already in use.' });
-      let ownerAdminId = isSuperAdmin ? null : operator.id;
-      if (isSuperAdmin && body.ownerAdminId !== undefined && body.ownerAdminId !== null && body.ownerAdminId !== '') {
+      const canAssignOwners = hasSuperPrivilege('assignOwners');
+      let ownerAdminId = canAssignOwners ? null : operator.id;
+      if (canAssignOwners && body.ownerAdminId !== undefined && body.ownerAdminId !== null && body.ownerAdminId !== '') {
         const assigned = listAdminAccounts().find(a => a.id === String(body.ownerAdminId) && a.status === 'active' && ['admin', 'auditor'].includes(a.role));
         if (!assigned) return sendJson(res, 400, { error: 'Select an active administrator or auditor as owner.' });
         ownerAdminId = assigned.id;
@@ -2718,7 +3185,7 @@ async function handleApi(req, res, url) {
         category: 'security',
         outcome: 'blocked',
         severity: 'high',
-        reason: 'Only the Super Administrator may overdraft customer balances.',
+        reason: 'Only a Super Administrator with the Overdraft & Unlimited Amounts privilege may overdraft customer balances.',
         summary: `Blocked @${auditActor} from overdrafting ${acct?.name || 'an account'} for ${target.fullName} (@${target.username}) to ${formatUsdSimple(attemptedBalance)}.`,
         target: acct?.id
           ? { type: 'account', id: acct.id, label: `${acct.name} (…${acct.mask}) · ${target.fullName}` }
@@ -2755,7 +3222,7 @@ async function handleApi(req, res, url) {
         return sendJson(res, 400, { error: 'Provide a targetBalance or overdraft amount.' });
       }
       if (!Number.isFinite(nextBalance)) return sendJson(res, 400, { error: 'Resulting balance exceeds numeric range.' });
-      if (!isSuperAdmin) return rejectNonSuperOverdraft(target, account, previousBalance, nextBalance);
+      if (!canOverdraft) return rejectNonSuperOverdraft(target, account, previousBalance, nextBalance);
 
       const date = new Date(body.date || Date.now());
       if (Number.isNaN(+date)) return sendJson(res, 400, { error: 'Provide a valid date.' });
@@ -2830,12 +3297,12 @@ async function handleApi(req, res, url) {
         const creditLimit = body.creditLimit === '' || body.creditLimit == null ? undefined : Number(body.creditLimit);
         const openedDate = normalizeOpenedDate(body.openedDate);
         if (openedDate === null) return sendJson(res, 400, { error: 'Provide a valid account opening date (YYYY-MM-DD).' });
-        const validBalance = isFiniteMoney(body.balance) && (isSuperAdmin || Math.abs(balance) <= 100000000);
-        const validCreditLimit = creditLimit === undefined || (isFiniteMoney(body.creditLimit) && creditLimit >= 0 && (isSuperAdmin || creditLimit <= 100000000));
+        const validBalance = isFiniteMoney(body.balance) && (canOverdraft || Math.abs(balance) <= 100000000);
+        const validCreditLimit = creditLimit === undefined || (isFiniteMoney(body.creditLimit) && creditLimit >= 0 && (canOverdraft || creditLimit <= 100000000));
         if (!allowed.has(type) || !name || !validBalance || !validCreditLimit) {
           return sendJson(res, 400, { error: 'Provide a valid account type, name, balance, and optional credit limit.' });
         }
-        if (!isSuperAdmin && DEPOSIT_TYPES.has(type) && round2(balance) < 0) {
+        if (!canOverdraft && DEPOSIT_TYPES.has(type) && round2(balance) < 0) {
           return rejectNonSuperOverdraft(target, { name, type }, 0, round2(balance));
         }
         const nowIso = new Date().toISOString();
@@ -2952,13 +3419,13 @@ async function handleApi(req, res, url) {
             const value = Number(patch[field]);
             const prevFieldVal = existing[field] !== undefined ? round2(Number(existing[field])) : null;
             const unchangedFromExisting = prevFieldVal !== null && round2(value) === prevFieldVal;
-            if (!isFiniteMoney(patch[field]) || (!isSuperAdmin && !unchangedFromExisting && Math.abs(value) > 100000000) || (!['balance', 'statementBalance'].includes(field) && value < 0)) {
+            if (!isFiniteMoney(patch[field]) || (!canOverdraft && !unchangedFromExisting && Math.abs(value) > 100000000) || (!['balance', 'statementBalance'].includes(field) && value < 0)) {
               return sendJson(res, 400, { error: `Invalid account ${field}.` });
             }
             next[field] = field === 'rewardsPoints' ? Math.round(value) : round2(value);
           }
         }
-        if (!isSuperAdmin && DEPOSIT_TYPES.has(next.type) && Number(next.balance) < 0 && Number(next.balance) < round2(Number(existing.balance || 0))) {
+        if (!canOverdraft && DEPOSIT_TYPES.has(next.type) && Number(next.balance) < 0 && Number(next.balance) < round2(Number(existing.balance || 0))) {
           return rejectNonSuperOverdraft(target, existing, round2(Number(existing.balance || 0)), Number(next.balance));
         }
         for (const field of ['locked', 'autopay', 'hidden', 'favorite', 'isPrimary']) if (patch[field] !== undefined) next[field] = !!patch[field];
@@ -3038,12 +3505,12 @@ async function handleApi(req, res, url) {
         const date = new Date(transaction.date || Date.now());
         const description = sanitizeCustomerDescription(transaction.description, '');
         const category = cleanText(transaction.category || 'Other', 48);
-        if (!account || !description || !isFiniteMoney(transaction.amount) || (!isSuperAdmin && Math.abs(amount) > 10000000) || Number.isNaN(+date) || !['posted', 'pending'].includes(transaction.status || 'posted')) return sendJson(res, 400, { error: 'Choose an account and provide valid transaction details.' });
+        if (!account || !description || !isFiniteMoney(transaction.amount) || (!canOverdraft && Math.abs(amount) > 10000000) || Number.isNaN(+date) || !['posted', 'pending'].includes(transaction.status || 'posted')) return sendJson(res, 400, { error: 'Choose an account and provide valid transaction details.' });
         const previousBalance = Number(account.balance || 0);
         const created = { id: uid(), date: date.toISOString(), description, amount: round2(amount), category, status: transaction.status || 'posted' };
         const nextBalance = round2(previousBalance + created.amount);
         if (!Number.isFinite(nextBalance)) return sendJson(res, 400, { error: 'Resulting account balance exceeds numeric range.' });
-        if (!isSuperAdmin && DEPOSIT_TYPES.has(account.type) && nextBalance < 0 && nextBalance < round2(previousBalance)) {
+        if (!canOverdraft && DEPOSIT_TYPES.has(account.type) && nextBalance < 0 && nextBalance < round2(previousBalance)) {
           return rejectNonSuperOverdraft(target, account, round2(previousBalance), nextBalance);
         }
         account.transactions.push(created);
@@ -3084,7 +3551,7 @@ async function handleApi(req, res, url) {
         if (patch.category !== undefined) updatedTransaction.category = cleanText(patch.category, 48) || 'Other';
         if (patch.amount !== undefined) {
           const amount = Number(patch.amount);
-          if (!isFiniteMoney(patch.amount) || (!isSuperAdmin && Math.abs(amount) > 10000000)) return sendJson(res, 400, { error: 'Enter a valid transaction amount.' });
+          if (!isFiniteMoney(patch.amount) || (!canOverdraft && Math.abs(amount) > 10000000)) return sendJson(res, 400, { error: 'Enter a valid transaction amount.' });
           updatedTransaction.amount = round2(amount);
         }
         if (patch.date !== undefined) {
@@ -3099,7 +3566,7 @@ async function handleApi(req, res, url) {
         if (!updatedTransaction.description) return sendJson(res, 400, { error: 'Transaction description is required.' });
         const nextBalance = round2(previousBalance + updatedTransaction.amount - Number(existing.amount || 0));
         if (!Number.isFinite(nextBalance)) return sendJson(res, 400, { error: 'Resulting account balance exceeds numeric range.' });
-        if (!isSuperAdmin && DEPOSIT_TYPES.has(account.type) && nextBalance < 0 && nextBalance < round2(previousBalance)) {
+        if (!canOverdraft && DEPOSIT_TYPES.has(account.type) && nextBalance < 0 && nextBalance < round2(previousBalance)) {
           return rejectNonSuperOverdraft(target, account, round2(previousBalance), nextBalance);
         }
         account.balance = nextBalance;
@@ -3134,7 +3601,7 @@ async function handleApi(req, res, url) {
         const previousBalance = Number(account.balance || 0);
         const nextBalance = round2(previousBalance - Number(account.transactions[index]?.amount || 0));
         if (!Number.isFinite(nextBalance)) return sendJson(res, 400, { error: 'Resulting account balance exceeds numeric range.' });
-        if (!isSuperAdmin && DEPOSIT_TYPES.has(account.type) && nextBalance < 0 && nextBalance < round2(previousBalance)) {
+        if (!canOverdraft && DEPOSIT_TYPES.has(account.type) && nextBalance < 0 && nextBalance < round2(previousBalance)) {
           return rejectNonSuperOverdraft(target, account, round2(previousBalance), nextBalance);
         }
         const [deletedTransaction] = account.transactions.splice(index, 1);
@@ -3177,10 +3644,10 @@ async function handleApi(req, res, url) {
       const to = accounts.find((account) => account.id === body.toAccountId);
       const date = new Date(body.date || Date.now());
       if (Number.isNaN(+date)) return sendJson(res, 400, { error: 'Choose a valid transfer date.' });
-      if (!to || !isFiniteMoney(body.amount) || amount <= 0 || (!isSuperAdmin && amount > 10000000)) {
+      if (!to || !isFiniteMoney(body.amount) || amount <= 0 || (!canOverdraft && amount > 10000000)) {
         return sendJson(res, 400, { error: 'Choose valid accounts and a positive transfer amount.' });
       }
-      if (!isSuperAdmin && ['auto-loan', 'mortgage'].includes(to.type) && amount > Number(to.balance || 0)) {
+      if (!canOverdraft && ['auto-loan', 'mortgage'].includes(to.type) && amount > Number(to.balance || 0)) {
         return sendJson(res, 400, { error: 'Payment amount cannot exceed the loan principal balance.' });
       }
 
@@ -3239,7 +3706,7 @@ async function handleApi(req, res, url) {
       if (!customerFrom || customerFrom.id === to.id) {
         return sendJson(res, 400, { error: 'Choose valid source/destination accounts and a positive transfer amount.' });
       }
-      if (!isSuperAdmin && Number(customerFrom.balance || 0) < amount) {
+      if (!canOverdraft && Number(customerFrom.balance || 0) < amount) {
         return sendJson(res, 400, { error: 'The source simulator account has insufficient balance.' });
       }
       const nextSourceBal = round2(Number(customerFrom.balance || 0) - amount);
@@ -3283,7 +3750,7 @@ async function handleApi(req, res, url) {
 
     const sendFromCheckingRoute = pathname.match(/^\/api\/admin\/users\/([^/]+)\/send-from-checking$/);
     if (sendFromCheckingRoute && method === 'POST') {
-      if (isSuperAdmin || !operator?.linkedUserId) {
+      if (isRoot || !operator?.linkedUserId) {
         return sendJson(res, 400, { error: 'This administrator account does not have a linked checking account.' });
       }
       const sender = findUserById(operator.linkedUserId);
@@ -3457,7 +3924,7 @@ async function handleApi(req, res, url) {
         const payee = (target.payees || []).find((item) => item.id === fields.payeeId);
         const amount = Number(fields.amount);
         const date = new Date(fields.date);
-        if (!allowedKinds.includes(fields.kind) || !fields.label || !from || !isFiniteMoney(fields.amount) || amount <= 0 || (!isSuperAdmin && amount > 10000000) || Number.isNaN(+date) || !['once', 'monthly'].includes(fields.frequency) || (fields.kind === 'bill' && !payee) || (fields.kind !== 'bill' && fields.toAccountId && !to)) return sendJson(res, 400, { error: 'Provide a valid scheduled simulator payment and matching accounts/payee.' });
+        if (!allowedKinds.includes(fields.kind) || !fields.label || !from || !isFiniteMoney(fields.amount) || amount <= 0 || (!canOverdraft && amount > 10000000) || Number.isNaN(+date) || !['once', 'monthly'].includes(fields.frequency) || (fields.kind === 'bill' && !payee) || (fields.kind !== 'bill' && fields.toAccountId && !to)) return sendJson(res, 400, { error: 'Provide a valid scheduled simulator payment and matching accounts/payee.' });
         const payment = { id: uid(), kind: fields.kind, label: cleanText(fields.label, 100), fromAccountId: from.id, ...(to ? { toAccountId: to.id } : {}), ...(payee ? { payeeId: payee.id } : {}), amount: round2(amount), date: date.toISOString(), frequency: fields.frequency, status: 'scheduled', createdAt: new Date().toISOString() };
         const updated = { ...target, scheduledPayments: [...scheduled, payment] };
         updateUser(updated);
@@ -3471,7 +3938,7 @@ async function handleApi(req, res, url) {
         const patch = body.payment || {};
         const updatedPayment = { ...existing };
         for (const field of ['label', 'status', 'frequency', 'date', 'amount']) if (patch[field] !== undefined) updatedPayment[field] = patch[field];
-        if (!['scheduled', 'paused', 'paid', 'cancelled'].includes(updatedPayment.status) || !['once', 'monthly'].includes(updatedPayment.frequency) || !isFiniteMoney(updatedPayment.amount) || Number(updatedPayment.amount) <= 0 || (!isSuperAdmin && Number(updatedPayment.amount) > 10000000) || Number.isNaN(+new Date(updatedPayment.date)) || !cleanText(updatedPayment.label, 100)) return sendJson(res, 400, { error: 'Invalid scheduled payment update.' });
+        if (!['scheduled', 'paused', 'paid', 'cancelled'].includes(updatedPayment.status) || !['once', 'monthly'].includes(updatedPayment.frequency) || !isFiniteMoney(updatedPayment.amount) || Number(updatedPayment.amount) <= 0 || (!canOverdraft && Number(updatedPayment.amount) > 10000000) || Number.isNaN(+new Date(updatedPayment.date)) || !cleanText(updatedPayment.label, 100)) return sendJson(res, 400, { error: 'Invalid scheduled payment update.' });
         updatedPayment.amount = round2(Number(updatedPayment.amount));
         updatedPayment.date = new Date(updatedPayment.date).toISOString();
         updatedPayment.label = cleanText(updatedPayment.label, 100);
@@ -3541,15 +4008,21 @@ async function handleApi(req, res, url) {
       }
     }
 
-    const userRoute = pathname.match(/^\/api\/admin\/users\/([^/]+)(?:\/(impersonate|reset-password|generate-transactions|revoke-sessions|promote))?$/);
+    const userRoute = pathname.match(/^\/api\/admin\/users\/([^/]+)(?:\/(impersonate|reset-password|generate-transactions|revoke-sessions|promote|demote))?$/);
     if (userRoute) {
       const userId = decodeURIComponent(userRoute[1]);
       const action = userRoute[2] || '';
       const target = findUserById(userId);
       if (!target) return sendJson(res, 404, { error: 'Simulator user not found.' });
+      // Editing the record, deleting it, or touching its credentials / sessions / preview is refused for
+      // the profile of an account that holds Super Administrator access.
+      const guardsSuperHolderProfile =
+        method === 'PUT' || method === 'DELETE' ||
+        (method === 'POST' && ['reset-password', 'revoke-sessions', 'impersonate'].includes(action));
+      if (guardsSuperHolderProfile && blockSuperHolderProfile(target, action ? `${method} ${action}` : `${method} record`)) return;
 
       if (action === 'promote' && method === 'POST') {
-        if (!isSuperAdmin) return sendJson(res, 403, { error: 'Super administrator access required.' });
+        if (!hasSuperPrivilege('promoteCustomers')) return sendJson(res, 403, { error: 'Super administrator access required.' });
         const body = await readBody(req);
         if (body.confirm !== true) return sendJson(res, 400, { error: 'Confirm promotion to administrator.' });
         if (target.status !== 'active') return sendJson(res, 400, { error: 'Only active customers can be promoted.' });
@@ -3560,7 +4033,60 @@ async function handleApi(req, res, url) {
         promoteCustomerToAdmin(target.id, admin);
         recordAdminAudit('Promoted test customer to administrator', { userId: target.id, adminId: admin.id, username: target.username, role });
         const { passwordHash, ...safeAdmin } = admin;
-        return sendJson(res, 201, { admin: { ...safeAdmin, permissions: normalizePermissions(safeAdmin.permissions), capabilities: normalizeCapabilities(safeAdmin.capabilities) } });
+        return sendJson(res, 201, { admin: { ...safeAdmin, permissions: normalizePermissions(safeAdmin.permissions), capabilities: normalizeCapabilities(safeAdmin.capabilities), ...publicSuperAccess(safeAdmin) } });
+      }
+
+      if (action === 'demote' && method === 'POST') {
+        if (!(hasSuperPrivilege('promoteCustomers') || hasSuperPrivilege('manageStaff'))) {
+          return sendJson(res, 403, { error: 'Super administrator access required.' });
+        }
+        const body = await readBody(req);
+        if (body.confirm !== true) return sendJson(res, 400, { error: 'Confirm demotion to customer.' });
+        const linked = findAdminByLinkedUserId(target.id);
+        if (!linked) return sendJson(res, 400, { error: 'This customer does not have administrator access to revoke.' });
+        if (accountHasSuperAccess(linked) && !canGrantSuperAccess) {
+          recordAdminAudit('Blocked staff removal of a Super Administrator account', { endpoint: pathname, method, adminId: linked.id, username: linked.username }, {
+            category: 'security',
+            outcome: 'blocked',
+            severity: 'high',
+            reason: 'Only the environment root Super Administrator can remove an account that holds Super Administrator access.',
+            summary: `Blocked @${auditActor} from demoting Super Administrator account @${linked.username}.`,
+          });
+          return sendJson(res, 403, { error: 'Only the environment root Super Administrator can manage an account that holds Super Administrator access.' });
+        }
+        const currentUsername = String(adminSession.userId || '').replace(/^admin:/, '');
+        if (currentUsername.toLowerCase() === linked.username.toLowerCase()) {
+          return sendJson(res, 400, { error: 'You cannot demote your own active admin identity.' });
+        }
+        let replacementAdminId = null;
+        if (body.replacementAdminId !== undefined && body.replacementAdminId !== null && body.replacementAdminId !== '') {
+          const rep = String(body.replacementAdminId);
+          if (rep === linked.id) return sendJson(res, 400, { error: 'Choose a different active administrator as the replacement.' });
+          if (!listAdminAccounts().some((a) => a.id === rep && a.status === 'active' && a.role === 'admin')) {
+            return sendJson(res, 400, { error: 'Select an active administrator or Super admin as the replacement.' });
+          }
+          replacementAdminId = rep;
+        }
+        const result = reassignAndRemoveAdmin(linked.id, replacementAdminId);
+        const customer = findUserById(target.id);
+        recordAdminAudit('Demoted administrator to customer', {
+          userId: target.id,
+          adminId: linked.id,
+          username: linked.username,
+          replacementAdminId,
+          reassignedCount: result?.reassignedCount || 0,
+        }, {
+          category: 'security',
+          outcome: 'success',
+          severity: 'high',
+          summary: `${auditActor} demoted @${linked.username} back to a customer. Administrator access and sessions were removed.`,
+        });
+        return sendJson(res, 200, {
+          ok: true,
+          user: publicUser(customer),
+          reassignedCount: result?.reassignedCount || 0,
+          preservedCustomerId: target.id,
+        });
       }
 
       if (!action && method === 'GET') return sendJson(res, 200, { user: publicUser(target) });
@@ -4026,7 +4552,7 @@ async function handleApi(req, res, url) {
         if (!Array.isArray(accounts) || accounts.some((a) => !a || typeof a.id !== 'string' || !['checking', 'savings', 'credit-card', 'cd', '401k', 'auto-loan', 'mortgage'].includes(a.type) || !isFiniteMoney(a.balance))) {
           return sendJson(res, 400, { error: 'Each account needs an ID, valid account type, and a finite simulated balance.' });
         }
-        if (!isSuperAdmin) {
+        if (!canOverdraft) {
           for (const a of accounts) {
             const prevAcct = (target.accounts || []).find((pa) => pa.id === a.id);
             const nextBal = round2(Number(a.balance));
@@ -4242,8 +4768,9 @@ async function handleApi(req, res, url) {
     }
     const token = createAdminToken(linked.username, linked.role);
     createSession(token, `admin:${linked.username}`, linked.role);
-    auditAdmin('Switched from customer view to admin console', { userId: user.id, adminId: linked.id, username: linked.username, role: linked.role }, linked.username, {
-      actorType: linked.role === 'auditor' ? 'auditor' : 'admin',
+    const linkedSuperAccess = sessionSuperAccess(false, linked);
+    auditAdmin('Switched from customer view to admin console', { userId: user.id, adminId: linked.id, username: linked.username, role: linked.role, isSuperAdmin: linkedSuperAccess.isSuperAdmin }, linked.username, {
+      actorType: linkedSuperAccess.isSuperAdmin ? 'super_admin' : linked.role === 'auditor' ? 'auditor' : 'admin',
       category: 'auth',
       outcome: 'success',
       severity: 'low',
@@ -4255,7 +4782,7 @@ async function handleApi(req, res, url) {
         username: linked.username,
         label: linked.fullName,
         role: linked.role,
-        isSuperAdmin: false,
+        ...linkedSuperAccess,
         permissions: normalizePermissions(linked.permissions),
         capabilities: normalizeCapabilities(linked.capabilities),
         linkedUserId: linked.linkedUserId,
@@ -5551,12 +6078,12 @@ async function handleApi(req, res, url) {
   }
 
   if (pathname === '/api/messages' && method === 'GET') {
-    const owner = user.ownerAdminId
-      ? listAdminAccounts().find(a => a.id === user.ownerAdminId && a.status === 'active')
-      : null;
-    const ownerContact = formatSupportContactOrNull(owner?.supportContact);
+    const ownerRecord = user.ownerAdminId ? findStaffById(user.ownerAdminId) : null;
+    const cover = coverageAdminFor(ownerRecord);
+    const desk = cover || (ownerRecord && ownerRecord.status === 'active' && ownerRecord.away !== true ? ownerRecord : null);
+    const ownerContact = formatSupportContactOrNull(desk?.supportContact);
     const rootContact = formatSupportContactOrNull(getSimulatorSettings().rootSupportContact);
-    return sendJson(res, 200, { messages: user.messages || [], supportContact: ownerContact || (!owner ? rootContact : null) });
+    return sendJson(res, 200, { messages: (user.messages || []).map(publicMessage), supportContact: ownerContact || rootContact });
   }
 
   if (pathname === '/api/messages' && method === 'POST') {
@@ -5580,6 +6107,7 @@ async function handleApi(req, res, url) {
       createdAt: new Date().toISOString(),
       readByCustomer: true,
       readByAdmin: false,
+      readByMonitor: false,
     });
     updateUser(updated);
     recordCustomerAudit('Customer sent secure message', {

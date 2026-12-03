@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { DesktopAlertsBanner } from './DesktopAlertsBanner';
 import { useSupportContact } from '../hooks/useSupportContact';
 import {
   Search,
@@ -10,10 +11,14 @@ import {
   CheckCircle2,
   AlertCircle,
   Phone,
+  Mail,
   CalendarDays,
   Lock,
   Unlock,
   ArrowUpRight,
+  Check,
+  CheckCheck,
+  Send,
 } from 'lucide-react';
 import {
   ChaseIcon,
@@ -55,7 +60,6 @@ import {
   SecureMessage,
   markSecureMessagesRead,
   toggleCustomOffer,
-  SecureMessageCategory,
 } from '../banking/store';
 
 /* Real Chase tokens */
@@ -1552,15 +1556,13 @@ export const SecureMessagesView: React.FC<{ user: User; onUpdateUser: (user: Use
   user,
   onUpdateUser,
 }) => {
-  const [subject, setSubject] = useState('');
-  const [category, setCategory] = useState<SecureMessageCategory>('general');
   const [body, setBody] = useState('');
   const [sending, setSending] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-
   const [messages, setMessages] = useState<SecureMessage[]>(user.messages || []);
   const [supportContact, setSupportContact] = useState<{ email: string; phone: string } | null>(null);
   const [refreshError, setRefreshError] = useState(false);
+  const scroller = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let active = true;
@@ -1587,171 +1589,129 @@ export const SecureMessagesView: React.FC<{ user: User; onUpdateUser: (user: Use
     }
   }, [messages]);
 
-  const submitMessage = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const chronological = useMemo(
+    () => [...messages].sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt))),
+    [messages]
+  );
+
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+  }, [chronological.length, chronological[chronological.length - 1]?.id]);
+
+  const submitMessage = async (e?: React.FormEvent) => {
+    e?.preventDefault();
     if (!body.trim()) return;
     setSending(true);
     setNotice(null);
     try {
-      const updated = await sendSecureMessage(
-        subject.trim() || 'Client Operations Inquiry',
-        category,
-        body.trim()
-      );
+      const updated = await sendSecureMessage('Account Inquiry', 'general', body.trim());
       onUpdateUser(updated);
       setMessages(updated.messages || []);
-      setSubject('');
       setBody('');
-      setNotice('Your message has been sent to Support.');
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : 'Unable to send secure message.');
+      setNotice(err instanceof Error ? err.message : 'Unable to send message.');
     } finally {
       setSending(false);
     }
   };
 
+  const bubbleTime = (iso: string) => {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  };
+
   return (
-    <div className="max-w-[1240px] mx-auto px-4 sm:px-8 py-6">
-      <div className="flex flex-wrap items-end justify-between gap-3 mb-6">
-        <div>
-          <H1>Secure Message Center</H1>
-        </div>
-        <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold px-3 py-1 rounded-full bg-[#EAF3FB] text-[#0B5FA5]">
-          <ShieldCheck className="w-4 h-4" /> 256-bit TLS · Authenticated Session
-        </span>
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div className="lg:col-span-5">
-          <Panel className="p-5">
-            <h2 className="text-[16px] font-bold" style={{ color: INK }}>
-              Send a new inquiry
-            </h2>
-            <p className="mt-1 text-[12px]" style={{ color: MUT }}>
-              Messages are delivered securely to Support within a few seconds.
-            </p>
-            {supportContact && (supportContact.email || supportContact.phone) && <div className="mt-3 text-sm"><strong>Support contact:</strong>{supportContact.email && <p>Email: <a className="underline" href={`mailto:${supportContact.email}`}>{supportContact.email}</a></p>}{supportContact.phone && <p>Phone: <a className="underline" href={`tel:${supportContact.phone.replace(/[^+0-9]/g, '')}`}>{supportContact.phone}</a></p>}</div>}
-            {refreshError && <p role="status" className="mt-3 text-sm text-red-700">Unable to refresh messages. Retrying.</p>}
-            <form onSubmit={submitMessage} className="mt-4 space-y-3.5">
-              <div>
-                <label className="block text-[12px] font-semibold mb-1" style={{ color: INK }}>
-                  Topic
-                </label>
-                <select
-                  value={category}
-                  onChange={(e) => setCategory(e.target.value as SecureMessageCategory)}
-                  className="w-full rounded-[4px] border px-3 py-2 text-[13px] bg-white"
-                  style={{ borderColor: LINE, color: INK }}
-                >
-                  <option value="general">General account inquiry</option>
-                  <option value="wire">Wire transfer & limits</option>
-                  <option value="dispute">Card billing dispute</option>
-                  <option value="security">Security & fraud protection</option>
-                  <option value="account">Statements & tax documents</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-[12px] font-semibold mb-1" style={{ color: INK }}>
-                  Subject
-                </label>
-                <input
-                  value={subject}
-                  onChange={(e) => setSubject(e.target.value)}
-                  placeholder="e.g., Domestic wire limit increase request"
-                  className="w-full rounded-[4px] border px-3 py-2 text-[13px]"
-                  style={{ borderColor: LINE, color: INK }}
-                />
-              </div>
-              <div>
-                <label className="block text-[12px] font-semibold mb-1" style={{ color: INK }}>
-                  Message
-                </label>
-                <textarea
-                  rows={4}
-                  required
-                  value={body}
-                  onChange={(e) => setBody(e.target.value)}
-                  placeholder="Write your message for a Chase specialist..."
-                  className="w-full rounded-[4px] border px-3 py-2 text-[13px]"
-                  style={{ borderColor: LINE, color: INK }}
-                />
-              </div>
-              {notice && (
-                <div className="rounded-[4px] bg-[#EAF7EE] border border-[#B5DFC4] px-3 py-2 text-[12px] text-[#138842]">
-                  {notice}
-                </div>
-              )}
-              <button
-                type="submit"
-                disabled={sending}
-                className="inline-flex items-center justify-center rounded-[4px] px-4 py-2.5 text-[13px] font-semibold text-white cursor-pointer disabled:opacity-50"
-                style={{ backgroundColor: BLUE }}
-              >
-                {sending ? 'Sending...' : 'Send secure message'}
-              </button>
-            </form>
-          </Panel>
-        </div>
-
-        <div className="lg:col-span-7">
-          <Panel className="p-5">
-            <div className="flex items-center justify-between pb-3 border-b" style={{ borderColor: LINE }}>
-              <h2 className="text-[16px] font-bold" style={{ color: INK }}>
-                Inbox & Advisor Correspondence ({messages.length})
-              </h2>
+    <div className="max-w-[820px] mx-auto px-4 sm:px-8 py-6">
+      <div className="rounded-[10px] overflow-hidden border bg-white" style={{ borderColor: LINE, minHeight: 560 }}>
+        <div className="flex items-center gap-3 px-4 py-3 text-white" style={{ backgroundColor: BLUE }}>
+          <span className="flex h-10 w-10 items-center justify-center rounded-full bg-white/20 text-[13px] font-bold">
+            {(supportContact?.email || 'S').slice(0, 1).toUpperCase()}
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="text-[15px] font-bold leading-tight">Support</div>
+            <div className="truncate text-[11.5px] text-white/80">
+              {supportContact && (supportContact.email || supportContact.phone)
+                ? [supportContact.email, supportContact.phone].filter(Boolean).join(' · ')
+                : 'Private chat with your administrator'}
             </div>
-            {messages.length === 0 ? (
-              <div className="py-12 text-center">
-                <p className="text-[14px] font-semibold" style={{ color: INK }}>
-                  No secure messages yet
-                </p>
-                <p className="mt-1 text-[12.5px]" style={{ color: MUT }}>
-                  Official notices from your Chase Private Client or Operations specialist will appear here.
-                </p>
-              </div>
-            ) : (
-              <div className="mt-4 space-y-3">
-                {messages.map((m) => {
-                  const isAdvisor = m.sender === 'advisor';
-                  return (
-                    <div
-                      key={m.id}
-                      className={`rounded-[6px] border p-4 ${
-                        isAdvisor ? 'bg-[#F5F9FE] border-[#117ACA]/35' : 'bg-white border-slate-200'
-                      }`}
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <span
-                            className={`text-[10.5px] font-bold uppercase tracking-wider px-2 py-0.5 rounded ${
-                              isAdvisor
-                                ? 'bg-[#117ACA] text-white'
-                                : 'bg-slate-200 text-slate-700'
-                            }`}
-                          >
-                            {isAdvisor ? 'Chase Specialist' : 'You'}
-                          </span>
-                          <span className="text-[13px] font-bold" style={{ color: INK }}>
-                            {m.subject}
-                          </span>
-                        </div>
-                        <span className="text-[11px]" style={{ color: FAINT }}>
-                          {new Date(m.createdAt).toLocaleString()}
-                        </span>
-                      </div>
-                      <p className="mt-2 text-[13px] whitespace-pre-line leading-relaxed" style={{ color: INK }}>
-                        {m.body}
-                      </p>
-                      <p className="mt-2 text-[11px]" style={{ color: MUT }}>
-                        From: {m.senderName} · Topic: <span className="capitalize">{m.category}</span>
-                      </p>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </Panel>
+          </div>
+          {supportContact?.email && (
+            <a href={`mailto:${supportContact.email}`} className="rounded-full bg-white/15 p-2 text-white" aria-label="Email support">
+              <Mail className="w-4 h-4" />
+            </a>
+          )}
+          {supportContact?.phone && (
+            <a href={`tel:${supportContact.phone.replace(/[^+0-9]/g, '')}`} className="rounded-full bg-white/15 p-2 text-white" aria-label="Call support">
+              <Phone className="w-4 h-4" />
+            </a>
+          )}
         </div>
+        <DesktopAlertsBanner compact />
+
+        {refreshError && <p role="status" className="px-4 py-2 text-[12px] text-red-700">Unable to refresh messages. Retrying.</p>}
+
+        <div ref={scroller} className="space-y-2 overflow-y-auto px-4 py-4" style={{ backgroundColor: '#e8eef4', minHeight: 380, maxHeight: 520 }}>
+          {chronological.length === 0 ? (
+            <div className="py-16 text-center">
+              <p className="text-[14px] font-semibold" style={{ color: INK }}>No messages yet</p>
+              <p className="mt-1 text-[12.5px]" style={{ color: MUT }}>Send a message below. Only you and your support contact see this chat.</p>
+            </div>
+          ) : chronological.map((m) => {
+            const mine = m.sender === 'customer';
+            return (
+              <div key={m.id} className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
+                <div
+                  className="max-w-[78%] rounded-2xl px-3.5 py-2 text-[13px] shadow-sm"
+                  style={mine
+                    ? { backgroundColor: BLUE, color: '#fff', borderBottomRightRadius: 6 }
+                    : { backgroundColor: '#fff', color: INK, borderBottomLeftRadius: 6 }}
+                >
+                  {m.subject && m.subject !== 'Support' && m.subject !== 'Account Inquiry' && m.subject !== 'Chase Client Operations Update' && (
+                    <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide" style={{ opacity: 0.75 }}>{m.subject}</div>
+                  )}
+                  <p className="whitespace-pre-line leading-relaxed">{m.body}</p>
+                  <div className="mt-1 flex items-center justify-end gap-1 text-[10px]" style={{ opacity: 0.75 }}>
+                    <span>{bubbleTime(m.createdAt)}</span>
+                    {mine && (m.readByAdmin ? <CheckCheck className="h-3 w-3" /> : <Check className="h-3 w-3" />)}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        <form onSubmit={submitMessage} className="flex items-end gap-2 border-t bg-white px-3 py-3" style={{ borderColor: LINE }}>
+          <textarea
+            rows={1}
+            required
+            value={body}
+            onChange={(e) => setBody(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                void submitMessage();
+              }
+            }}
+            placeholder="Type a message"
+            className="min-h-[44px] flex-1 resize-none rounded-[22px] border px-4 py-2.5 text-[13px]"
+            style={{ borderColor: LINE, color: INK }}
+          />
+          <button
+            type="submit"
+            disabled={sending || !body.trim()}
+            className="inline-flex h-11 w-11 items-center justify-center rounded-full text-white cursor-pointer disabled:opacity-50"
+            style={{ backgroundColor: BLUE }}
+            aria-label="Send"
+          >
+            <Send className="w-4 h-4" />
+          </button>
+        </form>
+        {notice && (
+          <div className="px-4 pb-3 text-[12px] text-red-700">{notice}</div>
+        )}
       </div>
     </div>
   );

@@ -58,13 +58,19 @@ import {
 import {
   AdminAccountRow,
   AdminCapabilities,
+  AdminSuperPrivileges,
   AdminUserRow,
   DEFAULT_ADMIN_CAPABILITIES,
+  DEFAULT_ADMIN_SUPER_PRIVILEGES,
   GlobalDispute,
   LinkedCheckingAccount,
   OverviewAnalytics,
+  SUPER_PRIVILEGE_LABELS,
   SimulatorSettings,
+  SuperAccess,
   User,
+  countSuperPrivileges,
+  hasSuperPrivilege,
   inputDate,
 } from './types';
 
@@ -75,7 +81,10 @@ interface OperationsProps {
   selectedUser: User | null;
   globalDisputes: GlobalDispute[];
   isReadOnly: boolean;
-  isSuperAdmin?: boolean;
+  /** Super Administrator "Batch Engines" privilege. */
+  canRunBatchEngines?: boolean;
+  /** Super Administrator "Overdraft & Unlimited Amounts" privilege. */
+  canOverdraft?: boolean;
   busy: boolean;
   linkedCheckingAccounts?: LinkedCheckingAccount[];
   onSendFromChecking?: (payload: {
@@ -158,7 +167,8 @@ export const OperationsTab: React.FC<OperationsProps> = ({
   selectedUser,
   globalDisputes,
   isReadOnly,
-  isSuperAdmin = false,
+  canRunBatchEngines = false,
+  canOverdraft = false,
   busy,
   linkedCheckingAccounts = [],
   onSendFromChecking,
@@ -433,7 +443,7 @@ export const OperationsTab: React.FC<OperationsProps> = ({
       )}
 
       {/* Batch Engine: Executable Scheduled Payments & Month-End Statement Close (Super Admin only) */}
-      {isSuperAdmin && (
+      {canRunBatchEngines && (
         <Card className="p-5 border-t-[3px] border-t-[#117ACA]">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
@@ -779,7 +789,7 @@ export const OperationsTab: React.FC<OperationsProps> = ({
               {(() => {
                 const src = depositAccounts.find((a) => a.id === fromId);
                 const amtNum = Number(transferAmt);
-                if (!isSuperAdmin || !src || !Number.isFinite(amtNum) || amtNum <= 0 || amtNum <= Number(src.balance || 0)) {
+                if (!canOverdraft || !src || !Number.isFinite(amtNum) || amtNum <= 0 || amtNum <= Number(src.balance || 0)) {
                   return null;
                 }
                 return (
@@ -1094,7 +1104,7 @@ export const OperationsTab: React.FC<OperationsProps> = ({
                     {!isReadOnly && (
                       <Td className="text-right">
                         <div className="inline-flex items-center gap-1">
-                          {sp.status === 'scheduled' && isSuperAdmin && onProcessScheduled && selectedUser && (
+                          {sp.status === 'scheduled' && canRunBatchEngines && onProcessScheduled && selectedUser && (
                             <Btn
                               variant="secondary"
                               size="xs"
@@ -1496,7 +1506,8 @@ interface SettingsProps {
   users: AdminUserRow[];
   currentAdminUsername: string;
   isReadOnly: boolean;
-  isSuperAdmin?: boolean;
+  /** Resolved Super Administrator access of the signed-in operator. */
+  superAccess: SuperAccess;
   busy: boolean;
   system: OverviewAnalytics['system'] | undefined;
   onCreateAdmin: (payload: {
@@ -1506,6 +1517,8 @@ interface SettingsProps {
     role: 'admin' | 'auditor';
     createCustomerProfile?: boolean;
     email?: string;
+    superAdmin?: boolean;
+    superPrivileges?: AdminSuperPrivileges;
   }) => Promise<boolean>;
   onUpdateAdmin: (
     admin: AdminAccountRow,
@@ -1519,6 +1532,10 @@ interface SettingsProps {
       password?: string;
       permissions?: { createUsers: boolean; generateActivity: boolean; sendMessages: boolean };
       capabilities?: AdminCapabilities;
+      superAdmin?: boolean;
+      superPrivileges?: AdminSuperPrivileges;
+      away?: boolean;
+      coverageAdminId?: string | null;
       replacementAdminId?: string | null;
     }
   ) => Promise<boolean>;
@@ -1556,7 +1573,7 @@ export const SettingsTab: React.FC<SettingsProps> = ({
   users,
   currentAdminUsername,
   isReadOnly,
-  isSuperAdmin = false,
+  superAccess,
   busy,
   system,
   onCreateAdmin,
@@ -1578,6 +1595,7 @@ export const SettingsTab: React.FC<SettingsProps> = ({
   const [staffRole, setStaffRole] = useState<'admin' | 'auditor'>('admin');
   const [createLinkedCustomer, setCreateLinkedCustomer] = useState(true);
   const [staffEmail, setStaffEmail] = useState('');
+  const [staffSuperAdmin, setStaffSuperAdmin] = useState(false);
 
   // Modals
   const [ownPwdOpen, setOwnPwdOpen] = useState(false);
@@ -1593,12 +1611,17 @@ export const SettingsTab: React.FC<SettingsProps> = ({
   const [lockMode, setLockMode] = useState<'disable' | 'edit'>('disable');
   const [lockMessage, setLockMessage] = useState('');
   const [lockReassignChoice, setLockReassignChoice] = useState<'keep' | string>('keep');
+  const [lockCoverageId, setLockCoverageId] = useState('');
   const [supportStaff, setSupportStaff] = useState<AdminAccountRow | null>(null);
   const [supportEmail, setSupportEmail] = useState('');
   const [supportPhone, setSupportPhone] = useState('');
 
   const [capStaff, setCapStaff] = useState<AdminAccountRow | null>(null);
   const [capDraft, setCapDraft] = useState<AdminCapabilities>(DEFAULT_ADMIN_CAPABILITIES);
+
+  const [superStaff, setSuperStaff] = useState<AdminAccountRow | null>(null);
+  const [superFullDraft, setSuperFullDraft] = useState(false);
+  const [superDraft, setSuperDraft] = useState<AdminSuperPrivileges>(DEFAULT_ADMIN_SUPER_PRIVILEGES);
 
   const [deleteStaffTarget, setDeleteStaffTarget] = useState<AdminAccountRow | null>(null);
   const [deleteReplacementId, setDeleteReplacementId] = useState('');
@@ -1624,6 +1647,16 @@ export const SettingsTab: React.FC<SettingsProps> = ({
     (a) => a.protected && a.username.toLowerCase() === currentAdminUsername.toLowerCase()
   );
 
+  /* Super Administrator access of the signed-in operator. */
+  const isRoot = superAccess.isRoot;
+  // Only the environment root may grant or change Super Administrator access — never another admin,
+  // not even one that holds full delegated access.
+  const canGrantSuperAccess = isRoot;
+  const canManageStaff = hasSuperPrivilege(superAccess, 'manageStaff');
+  const canManageSettings = hasSuperPrivilege(superAccess, 'manageSettings');
+  const canBackupRestore = hasSuperPrivilege(superAccess, 'backupRestore');
+  const canSeeTelemetry = hasSuperPrivilege(superAccess, 'fullAudit');
+
   const unlinkedActiveCustomers = useMemo(
     () => users.filter((u) => u.status === 'active' && !u.linkedAdminId),
     [users]
@@ -1638,6 +1671,7 @@ export const SettingsTab: React.FC<SettingsProps> = ({
     <div className="space-y-5">
       {/* Row 1: Access Controls + Live Runtime Telemetry */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
+        {canManageSettings && (
         <Card className="xl:col-span-6 p-5">
           <CardHeader
             title="Access Guardrails"
@@ -1696,7 +1730,9 @@ export const SettingsTab: React.FC<SettingsProps> = ({
             )}
           </div>
         </Card>
+        )}
 
+        {canManageSettings && (
         <Card className="xl:col-span-6 p-5">
           <CardHeader
             title="Support phone number"
@@ -1712,7 +1748,7 @@ export const SettingsTab: React.FC<SettingsProps> = ({
                 type="tel"
                 maxLength={40}
                 value={settings.supportPhone ?? ''}
-                disabled={!isSuperAdmin || isReadOnly}
+                disabled={!canManageSettings || isReadOnly}
                 placeholder="e.g. 1-800-935-9935"
                 onChange={(e) => onChangeSettings({ ...settings, supportPhone: e.target.value })}
               />
@@ -1725,17 +1761,15 @@ export const SettingsTab: React.FC<SettingsProps> = ({
                 type="tel"
                 maxLength={40}
                 value={settings.supportTdd ?? ''}
-                disabled={!isSuperAdmin || isReadOnly}
+                disabled={!canManageSettings || isReadOnly}
                 placeholder="e.g. 1-800-242-7383"
                 onChange={(e) => onChangeSettings({ ...settings, supportTdd: e.target.value })}
               />
             </label>
             <p className="text-[12px] text-gray-500 dark:text-gray-400">
-              {isSuperAdmin
-                ? 'You can change the support number for the whole system. Leave it blank to hide the number.'
-                : 'Only the super administrator can change the support phone number.'}
+              You can change the support number for the whole system. Leave it blank to hide the number.
             </p>
-            {isSuperAdmin && !isReadOnly && (
+            {canManageSettings && !isReadOnly && (
               <div className="pt-1 flex justify-end">
                 <Btn variant="primary" disabled={busy} onClick={() => void onSaveSettings()}>
                   <CheckCircle2 className="w-4 h-4" />
@@ -1745,14 +1779,16 @@ export const SettingsTab: React.FC<SettingsProps> = ({
             )}
           </div>
         </Card>
+        )}
 
         {/* System Telemetry & Session Security */}
+        {canSeeTelemetry && (
         <Card className="xl:col-span-6 p-5">
           <CardHeader
             title="Environment, Runtime Telemetry & Sessions"
             subtitle="Live Node.js process health, session counts & root session revocation"
             action={
-              !isReadOnly && (
+              isRoot && !isReadOnly ? (
                 <Btn
                   variant="secondary"
                   size="xs"
@@ -1763,6 +1799,10 @@ export const SettingsTab: React.FC<SettingsProps> = ({
                   <LogOut className="w-3.5 h-3.5" />
                   Sign Out Other Sessions
                 </Btn>
+              ) : (
+                <span className="text-[11px] text-gray-500 dark:text-gray-400">
+                  {isRoot ? '' : 'Root session revocation is reserved for the environment root.'}
+                </span>
               )
             }
           />
@@ -1828,9 +1868,11 @@ export const SettingsTab: React.FC<SettingsProps> = ({
             </div>
           </div>
         </Card>
+        )}
       </div>
 
       {/* Row 2: Administrator & Read-Only Auditor Accounts */}
+      {canManageStaff && (
       <Card className="p-5">
         <CardHeader
           title="Administrator & Read-Only Auditor Staff Accounts"
@@ -1844,6 +1886,13 @@ export const SettingsTab: React.FC<SettingsProps> = ({
           }
         />
 
+        {!canGrantSuperAccess && (
+          <p className="mt-3 text-[11.5px] text-gray-500 dark:text-gray-400">
+            Super Administrator access is granted by the environment root only. Accounts that hold it are shown
+            read-only here, and this account cannot grant it to anyone.
+          </p>
+        )}
+
         {!isReadOnly && (
           <form
             onSubmit={async (e) => {
@@ -1855,12 +1904,14 @@ export const SettingsTab: React.FC<SettingsProps> = ({
                 role: staffRole,
                 createCustomerProfile: createLinkedCustomer,
                 email: createLinkedCustomer ? staffEmail.trim() : undefined,
+                ...(staffRole === 'admin' ? { superAdmin: staffSuperAdmin } : {}),
               });
               if (ok) {
                 setStaffUser('');
                 setStaffName('');
                 setStaffPwd('');
                 setStaffEmail('');
+                setStaffSuperAdmin(false);
               }
             }}
             className="mt-4 space-y-3 rounded-xl border border-gray-200 dark:border-gray-800 bg-gray-50/60 dark:bg-white/[0.02] p-4"
@@ -1908,7 +1959,11 @@ export const SettingsTab: React.FC<SettingsProps> = ({
                 </span>
                 <SelectInput
                   value={staffRole}
-                  onChange={(e) => setStaffRole(e.target.value as 'admin' | 'auditor')}
+                  onChange={(e) => {
+                    const next = e.target.value as 'admin' | 'auditor';
+                    setStaffRole(next);
+                    if (next === 'auditor') setStaffSuperAdmin(false);
+                  }}
                   className="w-full"
                 >
                   <option value="admin">Limited Administrator</option>
@@ -1937,7 +1992,23 @@ export const SettingsTab: React.FC<SettingsProps> = ({
                   className="max-w-[260px]"
                 />
               )}
+              {canGrantSuperAccess && staffRole === 'admin' && (
+                <label className="inline-flex items-center gap-2 text-[12px] font-semibold text-gray-700 dark:text-gray-300 cursor-pointer">
+                  <Checkbox
+                    checked={staffSuperAdmin}
+                    onChange={(e) => setStaffSuperAdmin(e.target.checked)}
+                  />
+                  Grant full Super Administrator access (same powers as the root super admin)
+                </label>
+              )}
             </div>
+            {canGrantSuperAccess && staffRole === 'admin' && staffSuperAdmin && (
+              <p className="text-[11px] text-amber-700 dark:text-amber-400">
+                This staff account will be able to do everything the Super Administrator can do, except
+                granting Super Administrator access to other staff — that stays with the environment root.
+                Individual powers can be narrowed after creation with “Super Admin Access”.
+              </p>
+            )}
           </form>
         )}
 
@@ -1960,6 +2031,9 @@ export const SettingsTab: React.FC<SettingsProps> = ({
                 const enabledCapCount = CAPABILITY_LABELS.filter(
                   (c) => (adm.capabilities?.[c.key] ?? true)
                 ).length;
+                const holdsSuperAccess = !!adm.superAdmin || countSuperPrivileges(adm.superPrivileges) > 0;
+                const lockedForMe = holdsSuperAccess && !isRoot;
+                const roleLocked = adm.protected || isReadOnly || lockedForMe;
                 return (
                   <tr key={adm.id}>
                     <Td>
@@ -1989,10 +2063,19 @@ export const SettingsTab: React.FC<SettingsProps> = ({
                       )}
                     </Td>
                     <Td>
-                      {adm.protected || isReadOnly ? (
-                        <Badge tone={adm.role === 'admin' ? 'violet' : 'info'}>
-                          {adm.protected ? 'Super Admin' : adm.role}
-                        </Badge>
+                      {adm.protected || roleLocked ? (
+                        <div className="flex flex-wrap items-center gap-1">
+                          <Badge tone={adm.protected || adm.superAdmin ? 'violet' : 'info'}>
+                            {adm.protected || adm.superAdmin
+                              ? 'Super Admin'
+                              : adm.role === 'auditor'
+                                ? 'Auditor'
+                                : 'Limited Admin'}
+                          </Badge>
+                          {adm.superAdmin && !adm.protected && (
+                            <Badge tone="violet">Full access</Badge>
+                          )}
+                        </div>
                       ) : (
                         <SelectInput
                           value={adm.role}
@@ -2018,8 +2101,24 @@ export const SettingsTab: React.FC<SettingsProps> = ({
                       )}
                     </Td>
                     <Td>
-                      {adm.protected ? (
-                        <Badge tone="violet">All privileges</Badge>
+                      {adm.protected || adm.superAdmin ? (
+                        <div className="flex flex-wrap items-center gap-1">
+                          <Badge tone="violet">All privileges</Badge>
+                          {!adm.protected && canGrantSuperAccess && !isReadOnly && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSuperStaff(adm);
+                                setSuperFullDraft(true);
+                                setSuperDraft({ ...DEFAULT_ADMIN_SUPER_PRIVILEGES });
+                              }}
+                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0060F0] hover:underline cursor-pointer"
+                            >
+                              <SlidersHorizontal className="w-3 h-3" />
+                              Super Admin Access
+                            </button>
+                          )}
+                        </div>
                       ) : adm.role === 'auditor' ? (
                         <Badge tone="info">Read-only auditor</Badge>
                       ) : (
@@ -2029,7 +2128,7 @@ export const SettingsTab: React.FC<SettingsProps> = ({
                               <input
                                 type="checkbox"
                                 className="mr-1.5"
-                                disabled={busy || isReadOnly}
+                                disabled={busy || isReadOnly || lockedForMe}
                                 checked={adm.permissions?.[key] ?? true}
                                 onChange={(e) =>
                                   void onUpdateAdmin(adm, {
@@ -2049,7 +2148,7 @@ export const SettingsTab: React.FC<SettingsProps> = ({
                                   : 'Send messages'}
                             </label>
                           ))}
-                          {!isReadOnly && (
+                          {!isReadOnly && !lockedForMe && (
                             <button
                               type="button"
                               onClick={() => {
@@ -2061,6 +2160,29 @@ export const SettingsTab: React.FC<SettingsProps> = ({
                               <SlidersHorizontal className="w-3 h-3" />
                               Capabilities ({enabledCapCount}/{CAPABILITY_LABELS.length})
                             </button>
+                          )}
+                          {canGrantSuperAccess && !isReadOnly && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSuperStaff(adm);
+                                setSuperFullDraft(false);
+                                setSuperDraft({
+                                  ...DEFAULT_ADMIN_SUPER_PRIVILEGES,
+                                  ...(adm.superPrivileges || {}),
+                                });
+                              }}
+                              className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-[#0060F0] hover:underline cursor-pointer"
+                            >
+                              <ShieldCheck className="w-3 h-3" />
+                              Super Admin Access ({countSuperPrivileges(adm.superPrivileges)}/
+                              {SUPER_PRIVILEGE_LABELS.length})
+                            </button>
+                          )}
+                          {lockedForMe && (
+                            <p className="mt-1 text-[10.5px] text-gray-400">
+                              Holds Super Administrator access — only the environment root can edit this account.
+                            </p>
                           )}
                         </div>
                       )}
@@ -2075,7 +2197,7 @@ export const SettingsTab: React.FC<SettingsProps> = ({
                         >
                           {adm.customerCount ?? 0} / {adm.unreadCount ?? 0}
                         </button>
-                        {!adm.protected && (adm.customerCount ?? 0) > 0 && !isReadOnly && (
+                        {!adm.protected && !lockedForMe && (adm.customerCount ?? 0) > 0 && !isReadOnly && (
                           <button
                             type="button"
                             onClick={() => {
@@ -2095,19 +2217,21 @@ export const SettingsTab: React.FC<SettingsProps> = ({
                     {!isReadOnly && (
                       <Td className="text-right">
                         <div className="inline-flex flex-wrap justify-end items-center gap-1.5">
-                          <Btn
-                            variant="secondary"
-                            size="xs"
-                            disabled={busy}
-                            onClick={() => {
-                              setSupportStaff(adm);
-                              setSupportEmail(adm.supportContact?.email || '');
-                              setSupportPhone(adm.supportContact?.phone || '');
-                            }}
-                          >
-                            Support contact
-                          </Btn>
-                          {!adm.protected && (
+                          {!lockedForMe && (
+                            <Btn
+                              variant="secondary"
+                              size="xs"
+                              disabled={busy}
+                              onClick={() => {
+                                setSupportStaff(adm);
+                                setSupportEmail(adm.supportContact?.email || '');
+                                setSupportPhone(adm.supportContact?.phone || '');
+                              }}
+                            >
+                              Support contact
+                            </Btn>
+                          )}
+                          {!adm.protected && !lockedForMe && (
                             <>
                               {!adm.linkedUserId && (
                                 <Btn
@@ -2138,8 +2262,9 @@ export const SettingsTab: React.FC<SettingsProps> = ({
                                         'This administrator account is disabled. Contact the super administrator.'
                                     );
                                     setLockReassignChoice('keep');
+                                    setLockCoverageId(adm.coverageAdminId || '');
                                   } else {
-                                    void onUpdateAdmin(adm, { status: 'active' });
+                                    void onUpdateAdmin(adm, { status: 'active', away: false });
                                   }
                                 }}
                               >
@@ -2210,14 +2335,22 @@ export const SettingsTab: React.FC<SettingsProps> = ({
           </TableShell>
         </div>
       </Card>
+      )}
 
       {/* Row 3: Backup & Restore + Danger Zone Simulator Reset */}
+      {canBackupRestore && (
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
         <Card className="xl:col-span-7 p-5">
           <CardHeader
             title="Encrypted-Hash JSON Backup & Restore"
             subtitle="Export or restore all test customers, staff accounts, accounts, ledgers & settings (`chase-simulator-backup-v1`)"
           />
+          {!isRoot && (
+            <p className="mt-3 text-[11.5px] text-gray-500 dark:text-gray-400">
+              Staff accounts are not part of your export, and the shared password of a linked staff profile is
+              withheld — only the environment root can export or restore them.
+            </p>
+          )}
           <div className="mt-4 flex flex-wrap items-end gap-3">
             <Btn
               variant="primary"
@@ -2272,6 +2405,7 @@ export const SettingsTab: React.FC<SettingsProps> = ({
           </div>
         </Card>
       </div>
+      )}
 
       {/* Change Own Admin Password Modal */}
       <Modal
@@ -2364,6 +2498,97 @@ export const SettingsTab: React.FC<SettingsProps> = ({
               </div>
             </label>
           ))}
+        </div>
+      </Modal>
+
+      {/* Super Administrator Access Modal */}
+      <Modal
+        open={!!superStaff}
+        onClose={() => setSuperStaff(null)}
+        title={`Super Administrator Access — ${superStaff?.fullName || ''}`}
+        footer={
+          <>
+            <Btn variant="secondary" onClick={() => setSuperStaff(null)}>
+              Cancel
+            </Btn>
+            <Btn
+              variant="primary"
+              disabled={busy || (!superFullDraft && superStaff?.role === 'auditor')}
+              onClick={async () => {
+                if (!superStaff) return;
+                const ok = await onUpdateAdmin(superStaff, {
+                  superAdmin: superFullDraft,
+                  superPrivileges: superFullDraft
+                    ? { ...DEFAULT_ADMIN_SUPER_PRIVILEGES }
+                    : { ...superDraft },
+                });
+                if (ok) setSuperStaff(null);
+              }}
+            >
+              Save Super Admin Access
+            </Btn>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <p className="text-[12.5px] text-gray-500 dark:text-gray-400">
+            Choose how much of the Super Administrator’s power <strong>@{superStaff?.username}</strong> receives.
+            Every selection is enforced by the server and recorded in the audit trail. A real change applies
+            immediately: the staff member is signed out of the console and picks up the new access on their next
+            sign-in.
+          </p>
+          {superStaff?.role === 'auditor' && (
+            <p className="text-[12px] text-amber-700 dark:text-amber-400">
+              Auditors are read-only and cannot hold Super Administrator access. Switch the role to Limited Admin first.
+            </p>
+          )}
+          <label className="flex items-start gap-2.5 rounded-xl border border-violet-200 dark:border-violet-500/30 bg-violet-50/50 dark:bg-violet-500/10 p-3 cursor-pointer">
+            <Checkbox
+              checked={superFullDraft}
+              disabled={superStaff?.role === 'auditor'}
+              onChange={(e) => setSuperFullDraft(e.target.checked)}
+              className="mt-0.5"
+            />
+            <div>
+              <p className="text-[13px] font-semibold text-gray-900 dark:text-white">
+                Full Super Administrator access
+              </p>
+              <p className="text-[11.5px] text-gray-500 dark:text-gray-400">
+                Everything the Super Administrator can do: all customers, all staff, settings, backups, batch engines,
+                unlimited/overdraft amounts and the full audit trail. Granting Super Administrator access to other
+                staff stays with the environment root.
+              </p>
+            </div>
+          </label>
+          {!superFullDraft && (
+            <div className="space-y-2">
+              <p className="text-[11.5px] font-semibold uppercase tracking-wide text-gray-400">
+                Or pick individual Super Administrator powers
+              </p>
+              {SUPER_PRIVILEGE_LABELS.map((item) => (
+                <label
+                  key={item.key}
+                  className="flex items-start gap-2.5 rounded-xl border border-gray-200 dark:border-gray-800 p-3 cursor-pointer"
+                >
+                  <Checkbox
+                    checked={!!superDraft[item.key]}
+                    onChange={(e) => setSuperDraft({ ...superDraft, [item.key]: e.target.checked })}
+                    className="mt-0.5"
+                  />
+                  <div>
+                    <p className="text-[13px] font-semibold text-gray-900 dark:text-white">{item.label}</p>
+                    <p className="text-[11.5px] text-gray-500 dark:text-gray-400">{item.detail}</p>
+                  </div>
+                </label>
+              ))}
+            </div>
+          )}
+          {superStaff && !superStaff.protected && superStaff.role === 'admin' && !superFullDraft && (
+            <p className="text-[11.5px] text-gray-400">
+              Selected powers: {countSuperPrivileges(superDraft)}/{SUPER_PRIVILEGE_LABELS.length}. These stack on top of the
+              account’s regular permissions and capabilities.
+            </p>
+          )}
         </div>
       </Modal>
 
@@ -2486,6 +2711,9 @@ export const SettingsTab: React.FC<SettingsProps> = ({
                 if (lockMode === 'disable' && lockReassignChoice !== 'keep') {
                   patch.replacementAdminId = lockReassignChoice === '__root__' ? null : lockReassignChoice;
                 }
+                if (lockMode === 'disable' && lockReassignChoice === 'keep' && lockCoverageId) {
+                  patch.coverageAdminId = lockCoverageId;
+                }
                 if (await onUpdateAdmin(lockStaff, patch)) setLockStaff(null);
               }}
             >
@@ -2525,6 +2753,19 @@ export const SettingsTab: React.FC<SettingsProps> = ({
                   ))}
                 </SelectInput>
               </label>
+              {lockReassignChoice === 'keep' && (
+                <label className="block">
+                  <span className="block text-[11.5px] font-medium mb-1">Cover their chats while disabled</span>
+                  <SelectInput value={lockCoverageId} onChange={(e) => setLockCoverageId(e.target.value)} className="w-full">
+                    <option value="">No coverage (Super admin only)</option>
+                    {replacementChoicesFor(lockStaff?.id).map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.fullName} (@{a.username}) covers this desk
+                      </option>
+                    ))}
+                  </SelectInput>
+                </label>
+              )}
             </div>
           )}
         </div>
@@ -2845,16 +3086,23 @@ export const SettingsTab: React.FC<SettingsProps> = ({
             Restoring replaces all test customer records and revokes active customer sessions. Type{' '}
             <code className="font-mono font-bold text-[#F04438]">RESTORE SIMULATOR BACKUP</code>:
           </p>
-          <label className="flex items-start gap-2.5 rounded-xl border border-gray-200 dark:border-gray-800 p-3 cursor-pointer text-[12.5px]">
-            <Checkbox
-              checked={restoreAdmins}
-              onChange={(e) => setRestoreAdmins(e.target.checked)}
-              className="mt-0.5"
-            />
-            <span>
-              <strong>Also restore staff administrator accounts</strong> (if included in this backup file). Required when restoring a snapshot containing linked staff accounts.
-            </span>
-          </label>
+          {isRoot ? (
+            <label className="flex items-start gap-2.5 rounded-xl border border-gray-200 dark:border-gray-800 p-3 cursor-pointer text-[12.5px]">
+              <Checkbox
+                checked={restoreAdmins}
+                onChange={(e) => setRestoreAdmins(e.target.checked)}
+                className="mt-0.5"
+              />
+              <span>
+                <strong>Also restore staff administrator accounts</strong> (if included in this backup file). Required when restoring a snapshot containing linked staff accounts. The backup must have been exported by the environment root — a customers-only export carries no staff records.
+              </span>
+            </label>
+          ) : (
+            <p className="text-[12px] text-gray-500 dark:text-gray-400">
+              Staff administrator accounts are never restored from a backup by this account — only the environment
+              root Super Administrator can do that. Customer records, accounts, ledgers and settings will be restored.
+            </p>
+          )}
           <TextInput
             value={restoreConfirm}
             onChange={(e) => setRestoreConfirm(e.target.value)}

@@ -4,10 +4,69 @@ This document lists **everything the Super Administrator (root operator) can do*
 
 **The Super Administrator is the environment-configured root identity.** It is not a database row: it is derived from server-only environment variables (a server-configured root username and password, with an independent session-signing secret). Because it lives outside the staff table, it cannot be edited, demoted, deleted, or impersonated from inside the application.
 
-**What makes it different from every other role:** every other actor (limited administrator, read-only auditor) is scoped to customers they own, is blocked from global endpoints by a deny-by-default allowlist, and is filtered by per-account permissions and capabilities. **The Super Administrator bypasses all of it** — it is the only identity with global scope, staff lifecycle control, and system configuration. It is also the only role that can never be made read-only, never has a capability revoked, and never has its scope narrowed.
+**What makes it different from every other role:** every other actor (limited administrator, read-only auditor) is scoped to customers they own, is blocked from global endpoints by a deny-by-default allowlist, and is filtered by per-account permissions and capabilities. **The Super Administrator bypasses all of it** — global scope, staff lifecycle control, and system configuration. It is also the only role that can never be made read-only, never has a capability revoked, and never has its scope narrowed.
+
+**Delegation (see section 0):** the root can grant a staff account **full Super Administrator access** (everything in this document except the root-only items in §0.3), or hand out **individual Super Administrator powers** one at a time. A full delegate is indistinguishable from the root to the API and the console for day-to-day operations; a partial delegate keeps the limited-admin scope for everything that was not delegated. **Only the root ever hands out Super Administrator access** — no delegate, not even a full one, can grant it, change it, or manage an account that holds it, so the root can never be outvoted by its own delegates.
 
 ---
 
+## 0. Delegating Super Administrator Access
+
+The root can share its authority with staff accounts. Two fields on a staff record control it, both validated and stored by the server and re-read on **every** request:
+
+| Field | Meaning |
+| --- | --- |
+| `superAdmin: true` | **Full Super Administrator access.** The account can do everything in this document except the root-only items in §0.3. It is treated exactly like the root by the router, the UI, and the audit trail (`super_admin` actor type). |
+| `superPrivileges: { … }` | **Individual powers**, each `true`/`false`. A limited administrator keeps their normal customer scope for everything that was not delegated. |
+
+### 0.1 The nine delegatable powers
+
+| Key | What it unlocks |
+| --- | --- |
+| `allCustomers` | Global customer scope: every customer, ledger entry, conversation and bulk target, plus owner/linked-staff metadata. Without it the caller is limited to customers they own. |
+| `manageStaff` | Create, edit, disable, delete and link staff accounts; reassign their customers; read the staff directory. |
+| `promoteCustomers` | `POST /api/admin/users/:id/promote` — turn an existing customer into linked staff. |
+| `assignOwners` | `PUT /api/admin/users/:id/assign-admin`, the `ownerAdminId` field at customer creation, and the ownership strip in the console. |
+| `overdraft` | The overdraft endpoint and every dollar ceiling / negative-balance floor: account balances and limits, ledger amounts, transfers, scheduled payments, loans, and the raw record studio. |
+| `manageSettings` | Every non-GET `/api/admin/settings` call, including the system-wide support number. |
+| `backupRestore` | `GET / POST /api/admin/backup` and `POST /api/admin/reset`. |
+| `batchEngines` | `POST /api/admin/process-scheduled` and `POST /api/admin/month-end-close`. |
+| `fullAudit` | Full-scope audit trail with SHA-256 chain verification and JSON proof, the staff directory, and the live system telemetry block. |
+
+A denied call receives `403` with `"Super administrator privilege required."` plus a hint naming the missing power, and the attempt is audited.
+
+### 0.2 Who may grant or change it
+
+- **Only the environment root** (`canGrantSuperAccess = isRoot`) may set, change, or remove `superAdmin` / `superPrivileges`, or edit, link, reassign, disable, or delete any account that holds them — including the root's own `__root__` record.
+- **A full delegate cannot.** It has every operational power, but every attempt to create an account with super access, to change the super-access fields of any account, or to manage an account that holds super access (peers, other delegates, or itself) returns `403` and is audited as `Blocked unauthorized super administrator grant` / `Blocked unauthorized super administrator access change` / `Blocked staff edit on a Super Administrator account`. The root therefore stays the single source of Super Administrator access.
+- A staff manager with `manageStaff` gets the same `403` — including on their own account, so the staff-management power cannot be used to escalate.
+- **Auditors can never hold super access**: creation and updates with super access are rejected (`400`); demoting an account to auditor clears it automatically; an auditor session never receives privileges.
+- Staff accounts created with `superAdmin`/`superPrivileges` are refused if the caller is not a Super Administrator.
+
+### 0.3 What stays root-only
+
+- **Granting, changing, or revoking Super Administrator access**, and managing any account that holds it (its staff record and the personal customer profile it is linked to — suspending or re-hashing that profile would knock a Super Administrator out of the console).
+- The root identity itself: `PUT /api/admin/admins/__root__`, its support contact (including `rootSupportContact` in settings), and its env-only password.
+- `POST /api/admin/me/revoke-all-sessions` (global root session revocation).
+- Exporting or restoring **staff accounts** in a backup (`restoreAdmins: true`; everyone else gets a customers-only export with linked staff passwords withheld).
+- Everything else in this document is available to a full delegate.
+
+### 0.4 Sessions and timing
+
+- Grant, change, or revocation takes effect on the **next request** because the staff record is re-read per call.
+- Any **real** change to super access is session-sensitive: `sessionVersion` is bumped and that staff member's console sessions are deleted, so a stale token cannot keep the old powers. Re-saving the same values does not sign anyone out.
+
+### 0.5 Where it lives in the console
+
+- **Settings & backup → staff table → "Super Admin Access"** opens a modal with a *Full Super Administrator access* switch and one checkbox per power. The same dialog is reachable from the "All privileges" cell of a full delegate. **Root only** — every other admin sees accounts that hold super access as read-only, with a note explaining why.
+- **Create staff form** has a *Grant full Super Administrator access* checkbox (root only).
+- The header chip shows **Super Administrator** (root), **Super Administrator (delegated)** (full delegate), or **Administrator · Super Admin powers** (partial delegate).
+
+### 0.6 Audit
+
+`Granted staff Super Administrator access` (at creation), `Changed staff Super Administrator access` (on update, with before/after), `Blocked unauthorized super administrator grant`, `Blocked unauthorized super administrator access change`, `Blocked staff removal of a Super Administrator account`, `Blocked staff restore from backup`. All are `security` / `staff` category entries with high severity where a block occurred.
+
+---
 ## 1. Authentication & Session Control
 
 | Capability | Detail |
@@ -40,7 +99,7 @@ Full lifecycle authority over **limited administrators** and **read-only auditor
 - Optionally set a **customer support contact** (email + phone) at creation time.
 
 ### 2.2 Read the staff directory
-`GET /api/admin/admins` — **root-only**; other roles receive an empty list.
+`GET /api/admin/admins` — root, full delegates, and staff holding the `manageStaff`, `assignOwners` or `promoteCustomers` power; everyone else receives an empty list.
 
 Each row exposes: id, username, full name, role, status, protected flag, linked customer summary, effective permissions/capabilities, support contact, **owned customer count**, **unread message count**, and **last activity timestamp**. A synthetic root row is prepended with `id: "__root__"` and `protected: true`.
 
@@ -261,13 +320,13 @@ Root can post, rewrite, and reverse money movement on any account of any custome
 ## 11. Support Contact Governance
 
 - **Root's own support contact** (`PUT /api/admin/me/support-contact`) or the admin-console support modal — the default email + phone shown to customers with no assigned administrator, or whose administrator is disabled.
-- **Per-staff support contact** — set any staff member's contact details from the staff table, so that member's assigned customers see them in their message center.
+- **Per-staff support contact** — each staff member sets their own from Messages; the root can also set it from the staff table. Assigned customers see it in their chat header.
 - **Reset the root support contact** as part of simulator settings or a backup restore.
 - Contact fields are strictly display information — they configure no email or SMS delivery.
 
 ---
 
-## 12. Global Platform Settings — **root-only**
+## 12. Global Platform Settings — root, full delegates, or the `manageSettings` power
 
 `GET / PUT /api/admin/settings`
 
@@ -277,29 +336,33 @@ Root can post, rewrite, and reverse money movement on any account of any custome
 | `allowCustomerPasswordReset` | Enable/disable self-service password recovery. When off, `POST /api/auth/reset-password` returns `403`, audited as blocked. |
 | `rootSupportContact` | Default support email + phone for unassigned customers. |
 
-Non-root staff calling `GET /api/admin/settings` see only those two booleans; every `PUT` is refused with "Super administrator access required."
+Staff without the `manageSettings` power see only those two booleans and every `PUT` is refused with "Super administrator privilege required.
+
+Staff holding `manageSettings` (or full access) may change all of the above, including the system-wide support number. They cannot change `rootSupportContact` — that belongs to the environment root.
 
 ---
 
-## 13. Backup, Restore & Environment Reset — **root-only**
+## 13. Backup, Restore & Environment Reset — root, full delegates, or the `backupRestore` power
 
 ### 13.1 Export
 `GET /api/admin/backup`
 
 - Download a **v2 JSON snapshot** (`simulator-backup-v1`) containing:
   - **All customer records** (accounts, ledgers, payees, schedules, disputes, messages, staff notes, banners)
-  - **All staff administrator records** including password hashes
+  - **All staff administrator records** including password hashes — **root only**
   - **Global settings** (enrollment, password reset, root support contact)
-- The export itself is audited.
+- **Staff records are the root's alone.** Any other caller (a full delegate or a `backupRestore` holder) receives a **customers-only** file: `staffIncluded: false`, no `adminAccounts`, and the password of every customer profile that is linked to a staff account is withheld (`passwordHash: null`) — that hash is also the staff member's administrator hash.
+- The export itself is audited, including whether staff records were included.
 
 ### 13.2 Restore
 `POST /api/admin/backup` — requires typing `RESTORE SIMULATOR BACKUP`.
 
 - **Validate before writing** — format check; up to 5,000 customers; each with a unique valid username, password hash, and account set of recognized types with finite balances.
-- **Optional staff restore** (`restoreAdmins: true`) — up to 500 staff accounts, unique ids/usernames, valid roles and statuses, no `__root__` collision, no root username collision, and consistent linked-customer mapping.
+- **Optional staff restore** (`restoreAdmins: true`) — **root-only**: any other caller, including a full delegate or a `backupRestore` holder, is refused with `403` and the attempt is audited as `Blocked staff restore from backup`. A customers-only file (`staffIncluded: false`) is refused with `409` even for the root, so it can never be used to wipe the staff table. Up to 500 staff accounts, unique ids/usernames, valid roles and statuses, no `__root__` collision, no root username collision, and consistent linked-customer mapping. Restored staff keep their `superAdmin` / `superPrivileges` values; auditors are forced back to no super access.
 - **Users-only restore guardrails** — refused with `409` while any linked staff account exists, or if a restored customer username collides with a staff username.
 - **Ownership sanitization** — customers pointing at administrators that no longer exist are re-owned by the Super Administrator.
 - **Session revocation** — a full restore (with staff) kills every non-root session; a users-only restore kills all customer sessions.
+- **Withheld passwords** — a customers-only file may omit the password of a profile; the restore keeps the stored credential instead of inventing one, and refuses (`409`) if that profile no longer exists.
 - **Single atomic commit** — the whole restore applies as one state write, so a Supabase compare-and-swap conflict cannot leave a partial restore.
 
 ### 13.3 Environment reset
@@ -313,7 +376,7 @@ Non-root staff calling `GET /api/admin/settings` see only those two booleans; ev
 
 ---
 
-## 14. Audit Trail & Forensic Oversight — **root-only scope**
+## 14. Audit Trail & Forensic Oversight — root, full delegates, or the `fullAudit` power
 
 `GET /api/admin/audit`
 
@@ -321,8 +384,8 @@ Non-root staff calling `GET /api/admin/settings` see only those two booleans; ev
 - **Verify the tamper-evident SHA-256 hash chain** — root receives an `integrity` block with `valid`, `status` (`verified` / `tampered` / `legacy_only`), `totalEntries`, `chainedCount`, `legacyCount`, `tamperedIds`, `lastSeq`, `lastHash`, and `chainStartedAt`.
 - **Tamper alerting** — a "Chain Mismatch" badge appears when any row has been altered or the linkage is broken.
 - **Filter by category, outcome, actor type, and free text**; server-side pagination.
-- **Actor-type filter exclusive to root** — Super Admin, Staff Admins, Read-Only Auditors, Customers, Unknown/Visitors.
-- **Root-only "JSON Proof" export** — bundles the exported events *plus* the integrity verdict into a signed-off JSON evidence file.
+- **Actor-type filter** (root, full delegates and `fullAudit` holders) — Super Admin, Staff Admins, Read-Only Auditors, Customers, Unknown/Visitors. Full delegates are recorded with the `super_admin` actor type.
+- **"JSON Proof" export** (root, full delegates and `fullAudit` holders) — bundles the exported events *plus* the integrity verdict into a signed-off JSON evidence file.
 - **CSV export** of the filtered trail with sequence, timestamp, status, who, role, category, plain-English description, failure reason, target, IP, device, and hash.
 - **Every action listed in this document is written here** — logins, failed logins with exact reasons, blocked actions, money movement with before/after balances, staff CRUD with field-level diffs, backup export/restore, and settings changes.
 
@@ -343,7 +406,7 @@ Non-root staff calling `GET /api/admin/settings` see only those two booleans; ev
 - **Unread message count** across the entire customer base.
 - Recent audit entries (10, fully enriched).
 
-### 15.2 System telemetry — **root-only**
+### 15.2 System telemetry — root, full delegates, or the `fullAudit` power
 Embedded in the overview response and rendered in Settings, the `system` block exposes:
 
 - Runtime: Node version, platform, architecture.
@@ -353,7 +416,7 @@ Embedded in the overview response and rendered in Settings, the `system` block e
 - **Active customer sessions**, **active admin sessions**, and **revoked session count**.
 - Audit row count.
 
-Non-root roles receive an empty `system` block — verified by the test suite.
+Staff without the `fullAudit` power receive an empty `system` block — verified by the test suite.
 
 > **Verification note on the two batch engines.** `POST /api/admin/process-scheduled` and
 > `POST /api/admin/month-end-close` are Super Administrator operations. They are protected
@@ -365,9 +428,9 @@ Non-root roles receive an empty `system` block — verified by the test suite.
 > limited administrator could reach them once the `manageAccounts` capability was toggled off.
 
 ### 15.3 Console experience
-- **Nine tabs**: Overview, Customers, Accounts & cards, Ledger & statements, Pay & disputes, Wealth/rewards/credit, Messages & notices, Audit log, and **Settings & backup (root-only)**.
-- **Settings & backup tab is invisible to every other role.**
-- Super-administrator identity chip in the header.
+- **Nine tabs**: Overview, Customers, Accounts & cards, Ledger & statements, Pay & disputes, Wealth/rewards/credit, Messages, Audit log, and **Settings & backup**. Messages is a 1-on-1 chat with each customer. Status and private notes sit in a side drawer on the open chat; Super Administrator can filter the list by staff desk. Oversight of another admin's chats is silent: opening a thread does not notify the assigned administrator or clear their unread badge, and the monitor receipt never appears on the wire.
+- **Settings & backup** appears for root, full delegates, and staff holding at least one of `manageStaff`, `manageSettings`, `backupRestore` or `fullAudit`; each card inside is shown only to the powers that own it. It is invisible to every other role.
+- Super-administrator identity chip in the header: **"Super Administrator"** (root), **"Super Administrator (delegated)"** (full delegate), or **"Administrator · Super Admin powers"** (partial delegate).
 - **Live alert bell** — root additionally sees security failures and blocked actions from the last 24 hours, alongside unread messages and open disputes.
 - **Quick jump (⌘K / Ctrl+K)** — search customers, ledger entries, and console sections.
 - **Failed/blocked badge** on the Audit tab when security events exist.
@@ -400,33 +463,33 @@ What the Super Administrator **cannot** do — by design:
 ### Precedence rules the root enforces on everyone else
 For completeness, the constraints the Super Administrator imposes on subordinate roles:
 
-- **Limited administrators** see only customers they own; global endpoints are denied by an allowlist; writes to staff accounts and settings return `403`; **overdrafting customer deposit balances is forbidden (`403` with an audited security block)** and standard dollar ceilings apply; each of the six capabilities and three permissions is enforced server-side with an audited block on denial.
+- **Limited administrators** see only customers they own; global endpoints are denied by an allowlist; writes to staff accounts and settings return `403`; **overdrafting customer deposit balances is forbidden (`403` with an audited security block)** and standard dollar ceilings apply; each of the six capabilities and three permissions is enforced server-side with an audited block on denial. Any Super Administrator power the root delegated (§0) is the exception, and only for that power.
 - **Read-only auditors** may only `GET`, plus sign out, change their own password, and switch to their linked banking view; every other write is blocked and audited.
 - **Linked staff** share one password across both identities; a suspended customer profile blocks administrator sign-in with a `403`; the shared password must be at least 10 characters.
 - **Failed sign-ins** lock out after 10 attempts in 15 minutes per IP and username, with the exact reason and attempt count recorded.
 
 ---
 
-## Appendix A — Root-Only Endpoints
+## Appendix A — Global Endpoints and Who May Reach Them
 
-| Method | Endpoint |
-| --- | --- |
-| GET | `/api/admin/admins` |
-| POST | `/api/admin/admins` |
-| PUT / DELETE | `/api/admin/admins/:id` |
-| PUT | `/api/admin/admins/__root__` (support contact only) |
-| POST | `/api/admin/admins/:id/link-customer` |
-| POST | `/api/admin/admins/:id/reassign-customers` |
-| POST | `/api/admin/users/:id/promote` |
-| PUT | `/api/admin/users/:id/assign-admin` |
-| POST | `/api/admin/users/:id/accounts/:accountId/overdraft` |
-| GET / PUT | `/api/admin/settings` |
-| GET / POST | `/api/admin/backup` |
-| POST | `/api/admin/reset` |
-| POST | `/api/admin/process-scheduled` |
-| POST | `/api/admin/month-end-close` |
-| POST | `/api/admin/me/revoke-all-sessions` |
-| GET | `/api/admin/audit` — full-scope view plus integrity verification |
+| Method | Endpoint | Required access |
+| --- | --- | --- |
+| GET | `/api/admin/admins` | root / full, or `manageStaff`, `assignOwners`, `promoteCustomers` |
+| POST | `/api/admin/admins` | root / full, or `manageStaff` (super-access fields: root only) |
+| PUT / DELETE | `/api/admin/admins/:id` | root / full, or `manageStaff` (accounts holding super access: root only) |
+| PUT | `/api/admin/admins/__root__` (support contact only) | root only |
+| POST | `/api/admin/admins/:id/link-customer` | root / full, or `manageStaff` (accounts holding super access: root only) |
+| POST | `/api/admin/admins/:id/reassign-customers` | root / full, or `manageStaff` (accounts holding super access: root only) |
+| POST | `/api/admin/users/:id/promote` | root / full, or `promoteCustomers` |
+| PUT | `/api/admin/users/:id/assign-admin` | root / full, or `assignOwners` |
+| POST | `/api/admin/users/:id/accounts/:accountId/overdraft` | root / full, or `overdraft` |
+| GET / PUT | `/api/admin/settings` | GET: any admin (limited fields) · PUT: root / full, or `manageSettings` |
+| GET / POST | `/api/admin/backup` | root / full, or `backupRestore` (staff records in the file and `restoreAdmins` are root only) |
+| POST | `/api/admin/reset` | root / full, or `backupRestore` |
+| POST | `/api/admin/process-scheduled` | root / full, or `batchEngines` |
+| POST | `/api/admin/month-end-close` | root / full, or `batchEngines` |
+| POST | `/api/admin/me/revoke-all-sessions` | root only |
+| GET | `/api/admin/audit` — full-scope view plus integrity verification | root / full, or `fullAudit` |
 
 ## Appendix B — Elevations Over Shared Endpoints
 

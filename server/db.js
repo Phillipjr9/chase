@@ -530,6 +530,18 @@ export function reassignAdminCustomers(fromAdminId, replacementAdminId) {
   return reassignedCount;
 }
 
+function clearAdminSessionsAndCoverage(db, removed) {
+  if (!removed) return;
+  for (const [token, session] of Object.entries(db.sessions)) {
+    if (session.userId === `admin:${removed.username}`) delete db.sessions[token];
+  }
+  for (const admin of db.adminAccounts) {
+    if (admin.coverageAdminId === removed.id) {
+      admin.coverageAdminId = null;
+    }
+  }
+}
+
 export function reassignAndRemoveAdmin(adminId, replacementAdminId) {
   const db = load();
   const removed = db.adminAccounts.find((admin) => admin.id === adminId);
@@ -542,9 +554,7 @@ export function reassignAndRemoveAdmin(adminId, replacementAdminId) {
     }
   }
   db.adminAccounts = db.adminAccounts.filter((admin) => admin.id !== adminId);
-  for (const [token, session] of Object.entries(db.sessions)) {
-    if (session.userId === `admin:${removed.username}`) delete db.sessions[token];
-  }
+  clearAdminSessionsAndCoverage(db, removed);
   save();
   return { removed, reassignedCount };
 }
@@ -556,11 +566,26 @@ export function insertAdminAccount(admin) {
   return admin;
 }
 
+/* Delegated Super Administrator access is session-sensitive: any real change to it
+ * signs the staff member out so a stale console token can never keep the old powers. */
+function superAccessChanged(existing, patch) {
+  if (patch.superAdmin !== undefined && Boolean(patch.superAdmin) !== Boolean(existing.superAdmin)) return true;
+  if (patch.superPrivileges === undefined) return false;
+  const before = existing.superPrivileges || {};
+  const after = patch.superPrivileges || {};
+  const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
+  for (const key of keys) {
+    if (Boolean(before[key]) !== Boolean(after[key])) return true;
+  }
+  return false;
+}
+
 export function updateAdminAccount(id, patch, { replacementAdminId } = {}) {
   const db = load();
   const index = db.adminAccounts.findIndex((admin) => admin.id === id);
   if (index < 0) return null;
   const oldUsername = db.adminAccounts[index].username;
+  const superAccessChangedFlag = superAccessChanged(db.adminAccounts[index], patch);
   const linkedUserId = db.adminAccounts[index].linkedUserId;
   if (linkedUserId && (patch.passwordHash || patch.fullName)) {
     const user = db.users.find(u => u.id === linkedUserId);
@@ -584,9 +609,10 @@ export function updateAdminAccount(id, patch, { replacementAdminId } = {}) {
       }
     }
   }
-  if (patch.passwordHash || patch.role || patch.status || patch.username) patch.sessionVersion = (db.adminAccounts[index].sessionVersion || 0) + 1;
+  const sessionSensitive = Boolean(patch.passwordHash || patch.role || patch.status || patch.username) || superAccessChangedFlag;
+  if (sessionSensitive) patch.sessionVersion = (db.adminAccounts[index].sessionVersion || 0) + 1;
   db.adminAccounts[index] = { ...db.adminAccounts[index], ...patch };
-  if (patch.passwordHash || patch.role || patch.status || patch.username) {
+  if (sessionSensitive) {
     const sessionUserId = `admin:${oldUsername}`;
     for (const [token, session] of Object.entries(db.sessions)) {
       if (session.userId === sessionUserId) delete db.sessions[token];
@@ -603,9 +629,7 @@ export function deleteAdminAccount(id) {
   const removed = db.adminAccounts.find((admin) => admin.id === id);
   db.adminAccounts = db.adminAccounts.filter((admin) => admin.id !== id);
   if (db.adminAccounts.length !== before) {
-    for (const [token, session] of Object.entries(db.sessions)) {
-      if (session.userId === `admin:${removed.username}`) delete db.sessions[token];
-    }
+    clearAdminSessionsAndCoverage(db, removed);
     save();
   }
   return db.adminAccounts.length !== before;
@@ -618,6 +642,32 @@ export function countUsers() {
 export function insertUser(user) {
   load().users.push(user);
   save();
+}
+
+const MAX_STORED_MESSAGES = 200;
+const MAX_STORED_NOTES = 200;
+const MAX_STORED_TRANSACTIONS = 2500;
+
+/** Newest-first collections are capped so one customer cannot balloon the snapshot. */
+export function trimUserCollections(user) {
+  if (!user || typeof user !== 'object') return user;
+  if (Array.isArray(user.messages) && user.messages.length > MAX_STORED_MESSAGES) {
+    user.messages = user.messages.slice(0, MAX_STORED_MESSAGES);
+  }
+  if (Array.isArray(user.staffNotes) && user.staffNotes.length > MAX_STORED_NOTES) {
+    user.staffNotes = user.staffNotes.slice(0, MAX_STORED_NOTES);
+  }
+  if (Array.isArray(user.accounts)) {
+    user.accounts = user.accounts.map((account) => {
+      const txs = account?.transactions;
+      if (!Array.isArray(txs) || txs.length <= MAX_STORED_TRANSACTIONS) return account;
+      const sorted = [...txs].sort((a, b) =>
+        String(b.date || b.createdAt || '').localeCompare(String(a.date || a.createdAt || ''))
+      );
+      return { ...account, transactions: sorted.slice(0, MAX_STORED_TRANSACTIONS) };
+    });
+  }
+  return user;
 }
 
 export function updateUser(user, { preserveToken = null } = {}) {
@@ -653,7 +703,7 @@ export function updateUser(user, { preserveToken = null } = {}) {
       }
     }
 
-    db.users[idx] = user;
+    db.users[idx] = trimUserCollections(user);
     save();
   }
 }

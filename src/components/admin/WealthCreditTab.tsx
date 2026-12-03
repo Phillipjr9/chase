@@ -48,7 +48,8 @@ interface WealthCreditProps {
   users: AdminUserRow[];
   selectedUser: User | null;
   isReadOnly: boolean;
-  isSuperAdmin?: boolean;
+  /** Super Administrator overdraft authority (negative balances / uncapped amounts). */
+  canOverdraft?: boolean;
   busy: boolean;
   onSelectUser: (id: string) => void;
   onSaveUserObject: (updated: User, successMsg?: string) => Promise<boolean>;
@@ -60,7 +61,7 @@ export const WealthCreditTab: React.FC<WealthCreditProps> = ({
   users,
   selectedUser,
   isReadOnly,
-  isSuperAdmin = false,
+  canOverdraft = false,
   busy,
   onSelectUser,
   onSaveUserObject,
@@ -176,7 +177,7 @@ export const WealthCreditTab: React.FC<WealthCreditProps> = ({
     await onSaveUserObject(
       {
         ...selectedUser,
-        investments: { ...inv, cash: isSuperAdmin ? parsedCash : Math.max(0, parsedCash) },
+        investments: { ...inv, cash: canOverdraft ? parsedCash : Math.max(0, parsedCash) },
       },
       'Brokerage cash balance updated.'
     );
@@ -520,7 +521,7 @@ export const WealthCreditTab: React.FC<WealthCreditProps> = ({
               </span>
               <TextInput
                 type="number"
-                min={isSuperAdmin ? undefined : '0'}
+                min={canOverdraft ? undefined : '0'}
                 step="0.01"
                 value={cash}
                 onChange={(e) => setCash(e.target.value)}
@@ -1184,7 +1185,7 @@ export const WealthCreditTab: React.FC<WealthCreditProps> = ({
                     name: tlName.trim() || 'Reported Credit Account',
                     type: tlType,
                     status: tlStatus,
-                    balance: isSuperAdmin ? (Number(tlBalance) || 0) : Math.max(0, Number(tlBalance) || 0),
+                    balance: canOverdraft ? (Number(tlBalance) || 0) : Math.max(0, Number(tlBalance) || 0),
                     limit: Math.max(0, Number(tlLimit) || 0),
                     opened: new Date().toISOString(),
                   };
