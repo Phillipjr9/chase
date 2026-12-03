@@ -289,7 +289,7 @@ export const UsersTab: React.FC<Props> = ({
       email: newEmail,
       ...(newPhone.trim() ? { phone: newPhone.trim() } : {}),
       password: newPassword,
-      ...(canAssignOwners ? { ownerAdminId: newOwnerAdminId || null } : {}),
+      ...(newOwnerAdminId ? { ownerAdminId: newOwnerAdminId } : {}),
     });
     if (ok) {
       setCreateOpen(false);

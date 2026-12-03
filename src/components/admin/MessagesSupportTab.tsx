@@ -173,7 +173,8 @@ export const MessagesSupportTab: React.FC<MessagesSupportTabProps> = ({
   onMarkThreadRead,
   onUpdateAccountNotice,
 }) => {
-  const activeUserId = selectedUser?.id || threads[0]?.userId || users[0]?.id || '';
+  const [pickedId, setPickedId] = useState('');
+  const activeUserId = pickedId || selectedUser?.id || threads[0]?.userId || users[0]?.id || '';
   const activeThread = threads.find((t) => t.userId === activeUserId) || null;
   const activeNotice = selectedUser?.accountNotice ?? activeThread?.accountNotice ?? null;
 
@@ -311,9 +312,10 @@ export const MessagesSupportTab: React.FC<MessagesSupportTabProps> = ({
     [admins]
   );
 
-  const list = (threads.length > 0
-    ? threads
-    : users.map((u) => ({
+  const list = (() => {
+    const byId = new Map<string, AdminMessageThread>();
+    for (const u of users) {
+      byId.set(u.id, {
         userId: u.id,
         username: u.username,
         fullName: u.fullName,
@@ -325,10 +327,13 @@ export const MessagesSupportTab: React.FC<MessagesSupportTabProps> = ({
         lastMessageAt: u.createdAt,
         messages: [] as SecureMessage[],
         ownerAdminId: u.ownerAdminId,
-        ownerName: undefined as string | undefined,
+        ownerName: undefined,
         covering: false,
-      }))
-  ).filter((t) => {
+      });
+    }
+    for (const t of threads) byId.set(t.userId, t);
+    return [...byId.values()];
+  })().filter((t) => {
     if (isSuperAdmin && staffFilter !== 'all') {
       if (staffFilter === 'root' && t.ownerAdminId) return false;
       if (staffFilter !== 'root' && t.ownerAdminId !== staffFilter) return false;
@@ -463,7 +468,10 @@ export const MessagesSupportTab: React.FC<MessagesSupportTabProps> = ({
                   <button
                     key={t.userId}
                     type="button"
-                    onClick={() => onSelectUser(t.userId)}
+                    onClick={() => {
+                      setPickedId(t.userId);
+                      onSelectUser(t.userId);
+                    }}
                     className={`w-full px-4 py-3 text-left transition-colors cursor-pointer ${
                       isSelected
                         ? 'bg-[#EAF3FB] dark:bg-sky-950/40'
@@ -628,13 +636,19 @@ export const MessagesSupportTab: React.FC<MessagesSupportTabProps> = ({
                   type="submit"
                   variant="primary"
                   size="sm"
-                  disabled={readOnly || !canSendMessages || sending || !body.trim()}
+                  disabled={readOnly || !canSendMessages || sending || !body.trim() || !activeUserId}
                   className="rounded-full px-3"
                 >
                   <Send className="h-4 w-4" />
                   {sending ? '…' : 'Send'}
                 </Btn>
               </div>
+              {!activeUserId && (
+                <p className="mt-2 text-[11px] text-gray-500">Select a customer on the left to start a chat.</p>
+              )}
+              {activeUserId && !canSendMessages && !readOnly && (
+                <p className="mt-2 text-[11px] text-amber-800">Message sending is turned off for this administrator.</p>
+              )}
             </form>
           </Card>
         </div>

@@ -469,6 +469,30 @@ function isAssignedSupportOwner(user, operator, isRootAdmin) {
   return Boolean(isRootAdmin);
 }
 
+function createdCustomerIdsFor(actorUsername) {
+  const needle = String(actorUsername || '').trim().toLowerCase();
+  if (!needle) return new Set();
+  const ids = new Set();
+  for (const entry of getAuditLog(5000)) {
+    if (entry.action !== 'Created simulator user') continue;
+    if (String(entry.actor || '').trim().toLowerCase() !== needle) continue;
+    const details = entry.details && typeof entry.details === 'object' ? entry.details : {};
+    const userId = details.userId || entry.target?.id;
+    if (typeof userId === 'string' && userId) ids.add(userId);
+  }
+  return ids;
+}
+
+function claimCustomersCreatedBy(operator, actorUsername) {
+  if (!operator?.id) return;
+  const created = createdCustomerIdsFor(actorUsername);
+  if (!created.size) return;
+  for (const user of findAllUsers()) {
+    if (!created.has(user.id) || user.ownerAdminId) continue;
+    updateUser({ ...user, ownerAdminId: operator.id });
+  }
+}
+
 function unreadCustomerMessages(user, asOwner) {
   const msgs = Array.isArray(user?.messages) ? user.messages : [];
   return msgs.filter((m) => m.sender === 'customer' && !(asOwner ? m.readByAdmin : m.readByMonitor)).length;
@@ -1418,6 +1442,9 @@ async function handleApi(req, res, url) {
     const canOverdraft = hasSuperPrivilege('overdraft');
     const canSeeAllCustomers = hasSuperPrivilege('allCustomers');
     const canSeeFullAudit = hasSuperPrivilege('fullAudit');
+    if (!isRoot && operator?.id && !canSeeAllCustomers) {
+      claimCustomersCreatedBy(operator, auditActor);
+    }
     /* Super Administrator access is handed out by the environment root alone. A staff account with full
      * access can do everything the root can do, but it can never mint, change, or hand over Super
      * Administrator access — and it cannot manage any account that holds it. */
@@ -3130,7 +3157,11 @@ async function handleApi(req, res, url) {
       if (fullName.length < 2 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return sendJson(res, 400, { error: 'Enter a full name and valid email address.' });
       if (findAdminByUsername(username) || findAllUsers().some((u) => u.username.toLowerCase() === username.toLowerCase())) return sendJson(res, 409, { error: 'That username is already in use.' });
       const canAssignOwners = hasSuperPrivilege('assignOwners');
-      let ownerAdminId = canAssignOwners ? null : operator.id;
+      /* Limited staff always keep the customers they create. Filing a new profile under
+       * Super Administrator (ownerAdminId null) is only the default for the root / global-scope
+       * operators. Otherwise Messages would show the chat to Super Admin and hide it from the
+       * desk that actually opened the account. */
+      let ownerAdminId = (isRoot || canSeeAllCustomers) ? null : operator.id;
       if (canAssignOwners && body.ownerAdminId !== undefined && body.ownerAdminId !== null && body.ownerAdminId !== '') {
         const assigned = listAdminAccounts().find(a => a.id === String(body.ownerAdminId) && a.status === 'active' && ['admin', 'auditor'].includes(a.role));
         if (!assigned) return sendJson(res, 400, { error: 'Select an active administrator or auditor as owner.' });

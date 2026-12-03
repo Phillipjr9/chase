@@ -153,6 +153,30 @@ try {
     body: { supportContact: { email: 'hijack@example.test', phone: '+1 (555) 000-0000' } },
   });
 
+  /* 6. A limited admin with assignOwners still owns customers they create (even if the
+   * form sends ownerAdminId: null) and can chat with them. Super Admin can also see it. */
+  const noPriv = {
+    allCustomers: false, manageStaff: false, promoteCustomers: false, assignOwners: true,
+    overdraft: false, manageSettings: false, backupRestore: false, batchEngines: false, fullAudit: false,
+  };
+  await api(`/api/admin/admins/${staff.id}`, { method: 'PUT', token: root, body: { superPrivileges: noPriv } });
+  const staffTok2 = (await api('/api/admin/login', { method: 'POST', body: { username: 'desk.admin', password: STAFF_PASS } })).token;
+  const owned = (await api('/api/admin/users', {
+    method: 'POST', token: staffTok2, expected: 201,
+    body: { username: 'owned.pat', fullName: 'Owned Pat', email: 'owned.pat@example.test', password: CUSTOMER_PASS, ownerAdminId: null },
+  })).user;
+  const asRoot = (await api('/api/admin/users', { token: root })).users.find((u) => u.id === owned.id);
+  assert.equal(asRoot.ownerAdminId, staff.id, 'creating staff keeps the customer when ownerAdminId is omitted/null');
+  await api(`/api/admin/users/${owned.id}/messages`, {
+    method: 'POST', token: staffTok2, expected: 201,
+    body: { body: 'Welcome — I opened this account for you.' },
+  });
+  const staffInbox = (await api('/api/admin/messages', { token: staffTok2 })).threads.find((t) => t.userId === owned.id);
+  assert.ok(staffInbox, 'limited admin sees the chat for a customer they created');
+  assert.ok(staffInbox.messages.some((m) => m.body.includes('Welcome')));
+  const rootSeesOwned = (await api('/api/admin/messages', { token: root })).threads.find((t) => t.userId === owned.id);
+  assert.ok(rootSeesOwned, 'super admin can still see that same chat');
+
   console.log('Support messenger (1-on-1 chat, own support number, silent Super Admin oversight) passed!');
 } finally {
   try { server.kill('SIGTERM'); } catch { /* ignore */ }
