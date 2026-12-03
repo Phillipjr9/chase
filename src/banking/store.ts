@@ -292,6 +292,20 @@ export interface LinkedAdminSummary {
   fullName: string;
   role: 'admin' | 'auditor';
   status: 'active' | 'disabled';
+  /** Full Super Administrator access delegated by the environment root. */
+  superAdmin?: boolean;
+  /** Individual Super Administrator powers delegated by the environment root. */
+  superPrivileges?: {
+    allCustomers: boolean;
+    manageStaff: boolean;
+    promoteCustomers: boolean;
+    assignOwners: boolean;
+    overdraft: boolean;
+    manageSettings: boolean;
+    backupRestore: boolean;
+    batchEngines: boolean;
+    fullAudit: boolean;
+  };
   permissions?: { createUsers: boolean; generateActivity: boolean; sendMessages: boolean };
   capabilities?: {
     manageAccounts: boolean;
@@ -919,7 +933,15 @@ export async function fetchMe(): Promise<User | null> {
 }
 
 export async function switchToAdmin(): Promise<{
-  admin: { username: string; label: string; role: 'admin' | 'auditor'; isSuperAdmin?: boolean; linkedUserId?: string | null };
+  admin: {
+    username: string;
+    label: string;
+    role: 'admin' | 'auditor';
+    isSuperAdmin?: boolean;
+    isRoot?: boolean;
+    superPrivileges?: LinkedAdminSummary['superPrivileges'];
+    linkedUserId?: string | null;
+  };
   token: string;
 }> {
   if (!(await detectApi())) throw new Error('Administrator console requires the server connection.');
@@ -933,7 +955,17 @@ export async function authenticate(
   password: string
 ): Promise<
   | { user: User; linkedAdmin?: LinkedAdminSummary | null }
-  | { admin: { username: string; label: string; role?: 'admin' | 'auditor'; isSuperAdmin?: boolean }; token: string }
+  | {
+      admin: {
+        username: string;
+        label: string;
+        role?: 'admin' | 'auditor';
+        isSuperAdmin?: boolean;
+        isRoot?: boolean;
+        superPrivileges?: LinkedAdminSummary['superPrivileges'];
+      };
+      token: string;
+    }
   | { error: string }
 > {
   if (await detectApi()) {

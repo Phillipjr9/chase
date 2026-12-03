@@ -194,7 +194,8 @@ interface AccountsProps {
   users: AdminUserRow[];
   selectedUser: User | null;
   isReadOnly: boolean;
-  isSuperAdmin?: boolean;
+  /** Super Administrator overdraft authority (root, full delegate, or the overdraft privilege). */
+  canOverdraft?: boolean;
   busy: boolean;
   onSelectUser: (id: string) => void;
   onCreateAccount: (payload: {
@@ -271,7 +272,7 @@ export const AccountsTab: React.FC<AccountsProps> = ({
   users,
   selectedUser,
   isReadOnly,
-  isSuperAdmin = false,
+  canOverdraft = false,
   busy,
   onSelectUser,
   onCreateAccount,
@@ -943,7 +944,7 @@ export const AccountsTab: React.FC<AccountsProps> = ({
                         <ArrowUpRight className="w-3.5 h-3.5 text-rose-600" />
                         {isCard ? 'Post Purchase / Charge' : 'Debit / Withdraw'}
                       </Btn>
-                      {isSuperAdmin && onOverdraftAccount && (
+                      {canOverdraft && onOverdraftAccount && (
                         <Btn
                           variant="secondary"
                           size="xs"
@@ -1578,9 +1579,9 @@ export const AccountsTab: React.FC<AccountsProps> = ({
                     >
                       <option value="credit">Credit / Deposit / Payment</option>
                       <option value="debit">
-                        {isSuperAdmin ? 'Debit / Overdraft / Charge' : 'Debit / Withdrawal / Charge'}
+                        {canOverdraft ? 'Debit / Overdraft / Charge' : 'Debit / Withdrawal / Charge'}
                       </option>
-                      {isSuperAdmin && onOverdraftAccount && (
+                      {canOverdraft && onOverdraftAccount && (
                         <option value="set">Overdraft / Set Exact Balance (=)</option>
                       )}
                     </SelectInput>

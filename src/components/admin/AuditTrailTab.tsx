@@ -58,7 +58,8 @@ import {
 
 interface Props {
   audit: AuditEntry[];
-  isSuperAdmin?: boolean;
+  /** Full audit scope: every actor plus the tamper-evidence proof (root, full delegate, or the full-audit privilege). */
+  canFullAudit?: boolean;
   integrity?: AuditIntegrity | null;
   stats?: AuditStats | null;
   onRefresh?: () => Promise<void> | void;
@@ -314,7 +315,7 @@ function getInlineChips(entry: AuditEntry): Array<{ label: string; tone?: 'neutr
 
 export const AuditTrailTab: React.FC<Props> = ({
   audit,
-  isSuperAdmin = true,
+  canFullAudit = true,
   integrity,
   stats,
   onRefresh,
@@ -418,7 +419,7 @@ export const AuditTrailTab: React.FC<Props> = ({
   const exportJsonProof = () => {
     const payload = {
       exportedAt: new Date().toISOString(),
-      trailType: isSuperAdmin ? 'Immutable Administrator Audit Trail' : 'Operator Activity Trail',
+      trailType: canFullAudit ? 'Immutable Administrator Audit Trail' : 'Operator Activity Trail',
       integrity: integrity || null,
       totalExported: filtered.length,
       events: filtered,
@@ -488,9 +489,9 @@ export const AuditTrailTab: React.FC<Props> = ({
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h3 className="text-[16px] font-semibold text-gray-900 dark:text-white">
-                  {isSuperAdmin ? 'Immutable Administrator Audit Trail' : 'Your Activity Audit Trail'}
+                  {canFullAudit ? 'Immutable Administrator Audit Trail' : 'Your Activity Audit Trail'}
                 </h3>
-                {isSuperAdmin && integrity && (
+                {canFullAudit && integrity && (
                   integrity.status === 'tampered' ? (
                     <Badge tone="error">Integrity Alert · Chain Mismatch</Badge>
                   ) : (
@@ -504,11 +505,11 @@ export const AuditTrailTab: React.FC<Props> = ({
                 )}
               </div>
               <p className="text-[12.5px] text-gray-500 dark:text-gray-400 mt-1">
-                {isSuperAdmin
+                {canFullAudit
                   ? 'Every admin action, customer login, failed sign-in (with exact reason), money transfer, and security event is permanently recorded in simple terms. Records cannot be edited or deleted.'
                   : 'Permanent history of your own administrator sign-ins and actions recorded in plain English.'}
               </p>
-              {isSuperAdmin && integrity && (
+              {canFullAudit && integrity && (
                 <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11.5px] text-gray-500 dark:text-gray-400">
                   <span>
                     <strong className="text-gray-700 dark:text-gray-200">{integrity.chainedCount.toLocaleString()}</strong> SHA-256 chained records verified
@@ -571,7 +572,7 @@ export const AuditTrailTab: React.FC<Props> = ({
                 )
               }
             />
-            {isSuperAdmin && (
+            {canFullAudit && (
               <Btn variant="secondary" size="sm" onClick={exportJsonProof}>
                 <Download className="w-3.5 h-3.5" />
                 JSON Proof
@@ -761,7 +762,7 @@ export const AuditTrailTab: React.FC<Props> = ({
               <option value="warning">Notices / Deletions</option>
             </SelectInput>
 
-            {isSuperAdmin && (
+            {canFullAudit && (
               <SelectInput
                 aria-label="Filter by who"
                 value={actorTypeFilter}

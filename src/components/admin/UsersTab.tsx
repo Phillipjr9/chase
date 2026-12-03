@@ -40,7 +40,10 @@ import {
   AdminCapabilities,
   AdminTab,
   AdminUserRow,
+  SuperAccess,
   User,
+  countSuperPrivileges,
+  hasSuperPrivilege,
   inputDate,
 } from './types';
 
@@ -56,7 +59,8 @@ interface Props {
   /** Bumped by the console shell to scroll the Ledger History Generator into view. */
   focusGeneratorSignal?: number;
   capabilities: AdminCapabilities;
-  isSuperAdmin: boolean;
+  /** Resolved Super Administrator access of the signed-in operator. */
+  superAccess: SuperAccess;
   isLinkedAdmin: boolean;
   ownerFilter: string;
   onOwnerFilterChange: (val: string) => void;
@@ -107,7 +111,7 @@ export const UsersTab: React.FC<Props> = ({
   canGenerateActivity,
   focusGeneratorSignal = 0,
   capabilities,
-  isSuperAdmin,
+  superAccess,
   isLinkedAdmin,
   ownerFilter,
   onOwnerFilterChange,
@@ -171,8 +175,14 @@ export const UsersTab: React.FC<Props> = ({
   const [editUsername, setEditUsername] = useState('');
   const [editCreditScore, setEditCreditScore] = useState('742');
 
-  const canManageAccess = isSuperAdmin || (!isReadOnly && capabilities.manageCustomerAccess);
-  const canImpersonate = isSuperAdmin || (!isReadOnly && capabilities.impersonateUsers);
+  const canSeeAllCustomers = hasSuperPrivilege(superAccess, 'allCustomers');
+  const canPromote = hasSuperPrivilege(superAccess, 'promoteCustomers');
+  const canManageStaff = hasSuperPrivilege(superAccess, 'manageStaff');
+  const canAssignOwners = hasSuperPrivilege(superAccess, 'assignOwners');
+  // Accounts that hold Super Administrator access — and the profile linked to them — are the root's to manage.
+  const canManageSuperHolders = superAccess.isRoot;
+  const canManageAccess = superAccess.full || (!isReadOnly && capabilities.manageCustomerAccess);
+  const canImpersonate = superAccess.full || (!isReadOnly && capabilities.impersonateUsers);
   const canGenerateHistory = canGenerateActivity && !isReadOnly;
 
   // The generator lives in the right-hand studio column; keep a ref so the shell
@@ -217,7 +227,8 @@ export const UsersTab: React.FC<Props> = ({
   const ownerLabel = (ownerId?: string | null) => {
     if (!ownerId) return 'Super admin';
     const found = staffById.get(ownerId);
-    if (!found) return 'Unassigned';
+    // Delegated "all customers" operators may not hold the staff directory; do not call them unassigned.
+    if (!found) return adminAccounts.length === 0 ? 'Staff member' : 'Unassigned';
     return found.status === 'disabled' ? `${found.fullName} (disabled)` : found.fullName;
   };
 
@@ -237,7 +248,7 @@ export const UsersTab: React.FC<Props> = ({
     () =>
       users.filter((u) => {
         if (statusFilter !== 'all' && u.status !== statusFilter) return false;
-        if (isSuperAdmin && ownerFilter !== 'all') {
+        if (canSeeAllCustomers && ownerFilter !== 'all') {
           if (ownerFilter === '__root__' && u.ownerAdminId) return false;
           if (ownerFilter !== '__root__' && u.ownerAdminId !== ownerFilter) return false;
         }
@@ -245,7 +256,7 @@ export const UsersTab: React.FC<Props> = ({
           .toLowerCase()
           .includes(query.trim().toLowerCase());
       }),
-    [users, query, statusFilter, isSuperAdmin, ownerFilter]
+    [users, query, statusFilter, canSeeAllCustomers, ownerFilter]
   );
 
   const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
@@ -278,7 +289,7 @@ export const UsersTab: React.FC<Props> = ({
       email: newEmail,
       ...(newPhone.trim() ? { phone: newPhone.trim() } : {}),
       password: newPassword,
-      ...(isSuperAdmin ? { ownerAdminId: newOwnerAdminId || null } : {}),
+      ...(canAssignOwners ? { ownerAdminId: newOwnerAdminId || null } : {}),
     });
     if (ok) {
       setCreateOpen(false);
@@ -362,7 +373,7 @@ export const UsersTab: React.FC<Props> = ({
                       u.username,
                       u.fullName,
                       u.email,
-                      isSuperAdmin ? ownerLabel(u.ownerAdminId) : '',
+                      canSeeAllCustomers ? ownerLabel(u.ownerAdminId) : '',
                       u.status,
                       u.createdAt,
                       u.accountCount,
@@ -408,7 +419,7 @@ export const UsersTab: React.FC<Props> = ({
             </SelectInput>
           </div>
 
-          {isSuperAdmin && (
+          {canSeeAllCustomers && (
             <div className="flex items-center gap-2">
               <SelectInput
                 aria-label="Filter by assigned administrator"
@@ -523,7 +534,7 @@ export const UsersTab: React.FC<Props> = ({
                           <Badge tone={u.status === 'active' ? 'success' : 'error'}>
                             {u.status}
                           </Badge>
-                          {isSuperAdmin && u.linkedAdminId && (
+                          {canSeeAllCustomers && u.linkedAdminId && (
                             <Badge tone={u.linkedAdminStatus === 'disabled' ? 'warning' : 'violet'}>
                               Linked {u.linkedAdminRole === 'auditor' ? 'Auditor' : 'Admin'}
                             </Badge>
@@ -532,7 +543,7 @@ export const UsersTab: React.FC<Props> = ({
                         <p className="text-[11.5px] text-gray-500 dark:text-gray-400 truncate">
                           @{u.username} · {u.email}
                         </p>
-                        {isSuperAdmin && (
+                        {canSeeAllCustomers && (
                           <p className="text-[10.5px] text-gray-400 dark:text-gray-500 truncate mt-0.5">
                             Owner:{' '}
                             <span className={assignedStaff?.status === 'disabled' ? 'text-amber-600 font-medium' : 'text-gray-600 dark:text-gray-300 font-medium'}>
@@ -592,7 +603,7 @@ export const UsersTab: React.FC<Props> = ({
                       <Badge tone={selectedUser.status === 'suspended' ? 'error' : 'success'}>
                         {selectedUser.status || 'active'}
                       </Badge>
-                      {isSuperAdmin && linkedAdminRecord && (
+                      {canSeeAllCustomers && linkedAdminRecord && (
                         <Badge tone={linkedAdminRecord.status === 'disabled' ? 'warning' : 'violet'}>
                           Linked {linkedAdminRecord.role === 'auditor' ? 'Auditor' : 'Admin'}
                         </Badge>
@@ -610,7 +621,7 @@ export const UsersTab: React.FC<Props> = ({
 
                 {!isReadOnly && (
                   <div className="flex flex-wrap items-center gap-2">
-                    {isSuperAdmin && !isLinkedAdmin && (
+                    {canPromote && !isLinkedAdmin && (
                       <Btn
                         variant="secondary"
                         size="sm"
@@ -624,7 +635,10 @@ export const UsersTab: React.FC<Props> = ({
                         Promote to Staff
                       </Btn>
                     )}
-                    {isSuperAdmin && isLinkedAdmin && linkedAdminRecord && (
+                    {canManageStaff && isLinkedAdmin && linkedAdminRecord && (
+                      canManageSuperHolders ||
+                      (!linkedAdminRecord.superAdmin && countSuperPrivileges(linkedAdminRecord.superPrivileges) === 0)
+                    ) && (
                       <Btn
                         variant="secondary"
                         size="sm"
@@ -635,7 +649,7 @@ export const UsersTab: React.FC<Props> = ({
                         }}
                       >
                         <ShieldOff className="w-3.5 h-3.5 text-amber-600" />
-                        Revoke Admin Access
+                        Demote to Customer
                       </Btn>
                     )}
                     {canGenerateHistory && (
@@ -689,7 +703,7 @@ export const UsersTab: React.FC<Props> = ({
               </div>
 
               {/* Super Admin Owner Assignment Strip */}
-              {isSuperAdmin && (
+              {canAssignOwners && (
                 <div className="mt-4 pt-3.5 border-t border-gray-100 dark:border-gray-800 flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <p className="text-[11.5px] font-semibold text-gray-700 dark:text-gray-200">
@@ -1222,7 +1236,7 @@ export const UsersTab: React.FC<Props> = ({
               required
             />
           </label>
-          {isSuperAdmin && (
+          {canAssignOwners && (
             <label className="block">
               <span className="block text-[12px] font-medium text-gray-700 dark:text-gray-300 mb-1">
                 Assigned Staff Owner
@@ -1294,7 +1308,7 @@ export const UsersTab: React.FC<Props> = ({
       <Modal
         open={revokeOpen}
         onClose={() => setRevokeOpen(false)}
-        title={`Revoke Admin Access for ${selectedUser?.fullName || ''}`}
+        title={`Demote ${selectedUser?.fullName || ''} to customer`}
         footer={
           <>
             <Btn variant="secondary" onClick={() => setRevokeOpen(false)}>
@@ -1313,15 +1327,15 @@ export const UsersTab: React.FC<Props> = ({
                 if (ok) setRevokeOpen(false);
               }}
             >
-              Revoke Admin Access
+              Demote to Customer
             </Btn>
           </>
         }
       >
         <div className="space-y-3.5 text-[13px] text-gray-600 dark:text-gray-300">
           <p>
-            This immediately revokes administrator console access and signs out all admin sessions for{' '}
-            <strong>@{selectedUser?.username}</strong>. Their personal customer banking profile, balances, and password remain intact.
+            This immediately removes administrator access for{' '}
+            <strong>@{selectedUser?.username}</strong>. They are signed out of the staff console and can only use their personal Chase banking profile — same password, balances, and messages. They cannot open /admin, see other customers, or keep any staff powers.
           </p>
           {(linkedAdminRecord?.customerCount || 0) > 0 && (
             <div className="rounded-xl border border-amber-200 bg-amber-50/70 dark:bg-amber-500/10 dark:border-amber-500/30 p-3 space-y-2">

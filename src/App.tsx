@@ -49,6 +49,18 @@ export function App() {
     label: string;
     role?: 'admin' | 'auditor';
     isSuperAdmin?: boolean;
+    isRoot?: boolean;
+    superPrivileges?: {
+      allCustomers: boolean;
+      manageStaff: boolean;
+      promoteCustomers: boolean;
+      assignOwners: boolean;
+      overdraft: boolean;
+      manageSettings: boolean;
+      backupRestore: boolean;
+      batchEngines: boolean;
+      fullAudit: boolean;
+    };
     linkedUserId?: string | null;
   } | null>(null);
   const [isImpersonating, setIsImpersonating] = useState(false);
@@ -94,6 +106,24 @@ export function App() {
   useEffect(() => {
     window.scrollTo({ top: 0 });
   }, [view]);
+
+  useEffect(() => {
+    if (view !== 'dashboard' || !currentUser || isImpersonating) return;
+    let active = true;
+    const timer = window.setInterval(() => {
+      void fetchMe().then((me) => {
+        if (!active || !me) return;
+        setCurrentUser((prev) => {
+          if (!prev?.linkedAdmin || me.linkedAdmin) return prev;
+          return { ...me, linkedAdmin: undefined };
+        });
+      });
+    }, 5000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [view, currentUser?.id, isImpersonating]);
 
   useEffect(() => {
     const onExpired = () => {
@@ -181,6 +211,34 @@ export function App() {
   const goHome = () => {
     setDashboardStart('accounts');
     setView('home');
+    if (window.location.pathname !== '/') {
+      try { window.history.pushState({}, '', '/'); } catch { /* ignore */ }
+    }
+  };
+
+  const recoverAfterAdminRevoked = async () => {
+    writeAdminToken(null);
+    setAdminTokenForView('');
+    setAdminSessionInfo(null);
+    try {
+      const me = await fetchMe();
+      if (me) {
+        setCurrentUser({ ...me, linkedAdmin: undefined });
+        setIsImpersonating(false);
+        setDashboardStart('accounts');
+        if (window.location.pathname !== '/') {
+          try { window.history.pushState({}, '', '/'); } catch { /* ignore */ }
+        }
+        setSessionNotice(true);
+        setView('dashboard');
+        return;
+      }
+    } catch {
+      /* fall through to home */
+    }
+    setCurrentUser(null);
+    setView('home');
+    setSessionNotice(true);
     if (window.location.pathname !== '/') {
       try { window.history.pushState({}, '', '/'); } catch { /* ignore */ }
     }
@@ -311,6 +369,7 @@ export function App() {
         onExit={exitAdmin}
         onImpersonate={startImpersonation}
         onSwitchToCustomer={handleSwitchToCustomer}
+        onAccessRevoked={recoverAfterAdminRevoked}
       />
     );
   }
@@ -372,7 +431,7 @@ export function App() {
       {sessionNotice && (
         <div role="alert" className="bg-[#FEF2F2] border-b border-[#F5C2C7] text-[#B42318]">
           <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-2.5 flex items-center justify-between gap-4 text-[13px]">
-            <span>Your session expired. Please sign in again.</span>
+            <span>Your session ended or staff access was removed. Sign in again if you need online banking.</span>
             <button
               type="button"
               onClick={() => setSessionNotice(false)}

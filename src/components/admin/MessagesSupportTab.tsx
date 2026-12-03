@@ -1,18 +1,25 @@
 /* -------------------------------------------------------------------------- */
-/* Admin Console — Secure Client Inbox & Custom Dashboard Banner Publisher     */
+/* Admin Console — 1-on-1 customer messenger (WhatsApp-style)                  */
 /* -------------------------------------------------------------------------- */
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle,
   BellRing,
-  CheckCircle2,
+  Check,
+  CheckCheck,
+  ChevronDown,
   Mail,
+  MessageCircle,
+  PanelRight,
+  Phone,
   Send,
   Sparkles,
   Trash2,
+  X,
 } from 'lucide-react';
 import type { AccountNotice, SecureMessage, SecureMessageCategory, User } from '../../banking/store';
-import { adminFetch, type AdminUserRow } from './types';
+import { DesktopAlertsBanner } from '../DesktopAlertsBanner';
+import { CustomerSupportTools } from './CustomerSupportTools';
+import { adminFetch, type AdminAccountRow, type AdminUserRow } from './types';
 import {
   Badge,
   Btn,
@@ -21,7 +28,7 @@ import {
   EmptyState,
   SelectInput,
   TextInput,
-  fmtDateTime,
+  relTime,
 } from './ui';
 
 export interface AdminMessageThread {
@@ -35,6 +42,9 @@ export interface AdminMessageThread {
   accountNotice: AccountNotice | null;
   lastMessageAt: string;
   messages: SecureMessage[];
+  ownerAdminId?: string | null;
+  ownerName?: string;
+  covering?: boolean;
 }
 
 interface MessagesSupportTabProps {
@@ -44,6 +54,17 @@ interface MessagesSupportTabProps {
   threads: AdminMessageThread[];
   readOnly: boolean;
   canSendMessages: boolean;
+  isSuperAdmin?: boolean;
+  canAssignOwners?: boolean;
+  canEditSupportContact?: boolean;
+  ownSupportContact?: { email: string; phone: string };
+  ownAway?: boolean;
+  ownCoverageAdminId?: string | null;
+  coverageOptions?: { id: string; fullName: string; username: string }[];
+  admins?: AdminAccountRow[];
+  onRefresh?: () => Promise<unknown>;
+  onSaveSupportContact?: (email: string, phone: string) => Promise<boolean>;
+  onSaveCoverage?: (away: boolean, coverageAdminId: string | null) => Promise<boolean>;
   onSelectUser: (userId: string) => void;
   onSendAdvisorMessage: (
     userId: string,
@@ -117,6 +138,18 @@ const REPLY_TEMPLATES = [
   },
 ];
 
+function initials(name: string) {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return '•';
+  return ((parts[0][0] || '') + (parts[1]?.[0] || '')).toUpperCase();
+}
+
+function bubbleTime(iso: string) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+}
+
 export const MessagesSupportTab: React.FC<MessagesSupportTabProps> = ({
   users,
   token,
@@ -124,6 +157,17 @@ export const MessagesSupportTab: React.FC<MessagesSupportTabProps> = ({
   threads,
   readOnly,
   canSendMessages,
+  isSuperAdmin,
+  canAssignOwners,
+  canEditSupportContact,
+  ownSupportContact,
+  ownAway,
+  ownCoverageAdminId,
+  coverageOptions = [],
+  admins = [],
+  onRefresh,
+  onSaveSupportContact,
+  onSaveCoverage,
   onSelectUser,
   onSendAdvisorMessage,
   onMarkThreadRead,
@@ -133,7 +177,7 @@ export const MessagesSupportTab: React.FC<MessagesSupportTabProps> = ({
   const activeThread = threads.find((t) => t.userId === activeUserId) || null;
   const activeNotice = selectedUser?.accountNotice ?? activeThread?.accountNotice ?? null;
 
-  const [subject, setSubject] = useState('Chase Client Operations Update');
+  const [subject, setSubject] = useState('Support');
   const [category, setCategory] = useState<SecureMessageCategory>('general');
   const [body, setBody] = useState('');
   const [sending, setSending] = useState(false);
@@ -142,7 +186,32 @@ export const MessagesSupportTab: React.FC<MessagesSupportTabProps> = ({
   const [savedReplies, setSavedReplies] = useState<{id:string; label:string; category:SecureMessageCategory; subject:string; body:string}[]>([]);
   const [replyLabel, setReplyLabel] = useState('');
   const [replyError, setReplyError] = useState('');
-  useEffect(() => { let active = true; adminFetch<{replies: typeof savedReplies}>('/api/admin/replies', {}, token).then(r => { if (active) setSavedReplies(r.replies); }).catch(e => { if (active) setReplyError(e.message); }); return () => { active = false; }; }, [token]);
+  const [showTools, setShowTools] = useState(false);
+  const [deskOpen, setDeskOpen] = useState(false);
+  const [staffFilter, setStaffFilter] = useState('all');
+  const [supportEmail, setSupportEmail] = useState(ownSupportContact?.email || '');
+  const [supportPhone, setSupportPhone] = useState(ownSupportContact?.phone || '');
+  const [savingContact, setSavingContact] = useState(false);
+  const [away, setAway] = useState(Boolean(ownAway));
+  const [coverageId, setCoverageId] = useState(ownCoverageAdminId || '');
+  const [savingCoverage, setSavingCoverage] = useState(false);
+  const scroller = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setSupportEmail(ownSupportContact?.email || '');
+    setSupportPhone(ownSupportContact?.phone || '');
+  }, [ownSupportContact?.email, ownSupportContact?.phone]);
+
+  useEffect(() => {
+    setAway(Boolean(ownAway));
+    setCoverageId(ownCoverageAdminId || '');
+  }, [ownAway, ownCoverageAdminId]);
+
+  useEffect(() => {
+    let active = true;
+    adminFetch<{replies: typeof savedReplies}>('/api/admin/replies', {}, token).then(r => { if (active) setSavedReplies(r.replies); }).catch(e => { if (active) setReplyError(e.message); });
+    return () => { active = false; };
+  }, [token]);
   const storeReplies = async (replies: typeof savedReplies) => { try { setReplyError(''); const r = await adminFetch<{replies: typeof savedReplies}>('/api/admin/replies', {method:'PUT', body:JSON.stringify({replies})}, token); setSavedReplies(r.replies); } catch (e) { setReplyError(e instanceof Error ? e.message : 'Could not save replies'); } };
 
   const [bannerTone, setBannerTone] = useState<'info' | 'warning' | 'urgent' | 'success'>(
@@ -168,13 +237,24 @@ export const MessagesSupportTab: React.FC<MessagesSupportTabProps> = ({
     }
   }, [activeThread?.userId, activeThread?.unreadForAdmin]);
 
-  const handleSend = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const chronological = useMemo(() => {
+    const msgs = activeThread?.messages || selectedUser?.messages || [];
+    return [...msgs].sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
+  }, [activeThread?.messages, selectedUser?.messages]);
+
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+  }, [activeUserId, chronological.length, chronological[chronological.length - 1]?.id]);
+
+  const handleSend = async (e?: React.FormEvent) => {
+    e?.preventDefault();
     if (!activeUserId || !body.trim()) return;
     setSending(true);
     try {
       await onSendAdvisorMessage(activeUserId, {
-        subject: subject.trim() || 'Chase Client Operations Update',
+        subject: subject.trim() || 'Support',
         category,
         body: body.trim(),
       });
@@ -212,346 +292,462 @@ export const MessagesSupportTab: React.FC<MessagesSupportTabProps> = ({
     }
   };
 
-  const messages = activeThread?.messages || selectedUser?.messages || [];
+  const saveSupport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onSaveSupportContact || !supportEmail.trim() || !supportPhone.trim()) return;
+    setSavingContact(true);
+    try {
+      await onSaveSupportContact(supportEmail.trim(), supportPhone.trim());
+    } finally {
+      setSavingContact(false);
+    }
+  };
+
+  const staffDesks = useMemo(
+    () =>
+      admins.filter(
+        (a) => !a.protected && a.status === 'active' && (a.role === 'admin' || a.role === 'auditor')
+      ),
+    [admins]
+  );
+
+  const list = (threads.length > 0
+    ? threads
+    : users.map((u) => ({
+        userId: u.id,
+        username: u.username,
+        fullName: u.fullName,
+        email: u.email,
+        status: u.status,
+        unreadForAdmin: 0,
+        supportStatus: 'open',
+        accountNotice: null,
+        lastMessageAt: u.createdAt,
+        messages: [] as SecureMessage[],
+        ownerAdminId: u.ownerAdminId,
+        ownerName: undefined as string | undefined,
+        covering: false,
+      }))
+  ).filter((t) => {
+    if (isSuperAdmin && staffFilter !== 'all') {
+      if (staffFilter === 'root' && t.ownerAdminId) return false;
+      if (staffFilter !== 'root' && t.ownerAdminId !== staffFilter) return false;
+    }
+    if (queue === 'unread' ? t.unreadForAdmin <= 0 : queue !== 'all' && (t.supportStatus || 'open') !== queue) return false;
+    return `${t.fullName} ${t.username} ${t.messages.map((m) => `${m.subject} ${m.body}`).join(' ')}`
+      .toLowerCase()
+      .includes(search.toLowerCase());
+  });
 
   return (
-    <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-      {/* Left Sidebar: All Customer Threads */}
-      <div className="lg:col-span-4">
-        <Card className="p-0 overflow-hidden">
-          <div className="border-b border-gray-200 p-5 dark:border-gray-800">
-            <CardHeader
-              title="Secure Client Inbox"
-              subtitle="Select a customer household to message or publish a dashboard notice"
-            />
-          </div>
-          <div className="p-3 space-y-2">
-            <TextInput aria-label="Search conversations" placeholder="Search customers or messages" value={search} onChange={e => setSearch(e.target.value)} />
-            <SelectInput aria-label="Filter support queue" value={queue} onChange={e => setQueue(e.target.value)}><option value="all">All conversations</option><option value="unread">Unread</option><option value="open">Open</option><option value="pending">Pending</option><option value="resolved">Resolved</option></SelectInput>
-          </div>
-          <div className="divide-y divide-gray-100 max-h-[680px] overflow-y-auto dark:divide-gray-800">
-            {(threads.length > 0
-              ? threads
-              : users.map((u) => ({
-                  userId: u.id,
-                  username: u.username,
-                  fullName: u.fullName,
-                  email: u.email,
-                  status: u.status,
-                  unreadForAdmin: 0,
-                  supportStatus: 'open',
-                  accountNotice: null,
-                  lastMessageAt: u.createdAt,
-                  messages: [],
-                }))
-            ).filter(t => (queue === 'all' || (queue === 'unread' ? t.unreadForAdmin > 0 : (t.supportStatus || 'open') === queue)) && `${t.fullName} ${t.username} ${t.messages.map(m => `${m.subject} ${m.body}`).join(' ')}`.toLowerCase().includes(search.toLowerCase())).map((t) => {
-              const isSelected = t.userId === activeUserId;
-              return (
-                <button
-                  key={t.userId}
-                  type="button"
-                  onClick={() => onSelectUser(t.userId)}
-                  className={`w-full px-5 py-3.5 text-left transition-colors cursor-pointer ${
-                    isSelected
-                      ? 'bg-[#EAF3FB] dark:bg-sky-950/40'
-                      : 'hover:bg-gray-50 dark:hover:bg-gray-800/50'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-bold text-gray-900 dark:text-white truncate">
-                      {t.fullName}
-                    </span>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {t.accountNotice && <Badge tone="warning">Banner</Badge>}
-                      <Badge tone="neutral">{t.supportStatus || 'open'}</Badge>
-                      {t.unreadForAdmin > 0 && <Badge tone="error">{t.unreadForAdmin} new</Badge>}
-                    </div>
-                  </div>
-                  <div className="mt-0.5 flex items-center justify-between text-xs text-gray-500">
-                    <span>@{t.username}</span>
-                    <span>
-                      {t.messages.length} msg{t.messages.length === 1 ? '' : 's'}
-                    </span>
-                  </div>
-                  {t.messages[0] && (
-                    <p className="mt-1.5 truncate text-xs text-gray-600 dark:text-gray-400">
-                      <span className="font-semibold">
-                        {t.messages[0].sender === 'customer' ? 'Customer: ' : 'Advisor: '}
-                      </span>
-                      {t.messages[0].body}
-                    </p>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        </Card>
-      </div>
-
-      {/* Right Workspace: Custom Banner Publisher + Secure Thread */}
-      <div className="space-y-6 lg:col-span-8">
-        {/* Custom Top-of-Dashboard Banner Publisher */}
-        <Card className="p-5">
+    <div className="space-y-4">
+      <DesktopAlertsBanner />
+      {canEditSupportContact && onSaveSupportContact && (
+        <Card className="p-4">
           <CardHeader
-            title={`Custom Customer Dashboard Banner · ${
-              selectedUser?.fullName || activeThread?.fullName || 'Select User'
-            }`}
-            subtitle="Display an official Chase alert, compliance hold, or Private Client notice at the top of the customer's online banking dashboard"
-            action={
-              activeNotice ? (
-                <Badge tone="success">
-                  <CheckCircle2 className="mr-1 inline h-3.5 w-3.5" /> Live on Dashboard
-                </Badge>
-              ) : (
-                <Badge tone="neutral">No Active Banner</Badge>
-              )
-            }
+            title="Your support number"
+            subtitle="Customers assigned to you see this email and phone in their message center — the same way they would save a contact."
           />
-
-          <div className="mt-3 flex flex-wrap gap-2">
-            {BANNER_PRESETS.map((p) => (
-              <button
-                key={p.label}
-                type="button"
-                disabled={readOnly}
-                onClick={() => {
-                  setBannerTone(p.tone);
-                  setBannerTitle(p.title);
-                  setBannerMessage(p.message);
-                  setBannerDismissible(p.dismissible);
-                }}
-                className="inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-gray-50 px-3 py-1 text-xs font-semibold text-gray-700 hover:border-[#117ACA] hover:bg-[#F0F7FD] hover:text-[#0B5FA5] disabled:opacity-50 cursor-pointer dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200"
-              >
-                <Sparkles className="h-3 w-3 text-[#117ACA]" />
-                {p.label}
-              </button>
-            ))}
-          </div>
-
-          <form onSubmit={handlePublishBanner} className="mt-4 space-y-3">
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <label className="block">
-                <span className="mb-1 block text-[11px] font-medium text-gray-600 dark:text-gray-300">
-                  Banner Severity / Style
-                </span>
-                <SelectInput
-                  value={bannerTone}
-                  disabled={readOnly}
-                  onChange={(e) =>
-                    setBannerTone(e.target.value as 'info' | 'warning' | 'urgent' | 'success')
-                  }
-                  className="w-full"
-                >
-                  <option value="info">Chase Blue Info</option>
-                  <option value="warning">Amber Compliance Hold</option>
-                  <option value="urgent">Urgent Security Alert</option>
-                  <option value="success">Green Approval / Credit</option>
-                </SelectInput>
-              </label>
-              <label className="block sm:col-span-2">
-                <span className="mb-1 block text-[11px] font-medium text-gray-600 dark:text-gray-300">
-                  Headline
-                </span>
-                <TextInput
-                  value={bannerTitle}
-                  disabled={readOnly}
-                  onChange={(e) => setBannerTitle(e.target.value)}
-                  placeholder="e.g., Wire Compliance Verification Required"
-                  className="w-full"
-                />
-              </label>
-            </div>
-
+          <form onSubmit={saveSupport} className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             <label className="block">
-              <span className="mb-1 block text-[11px] font-medium text-gray-600 dark:text-gray-300">
-                Banner Message
-              </span>
+              <span className="mb-1 block text-[11px] font-medium text-gray-600 dark:text-gray-300">Support email</span>
               <TextInput
-                value={bannerMessage}
+                type="email"
+                value={supportEmail}
+                onChange={(e) => setSupportEmail(e.target.value)}
+                placeholder="you@example.com"
                 disabled={readOnly}
-                onChange={(e) => setBannerMessage(e.target.value)}
-                placeholder="Explain what the customer needs to know or verify..."
-                className="w-full"
               />
             </label>
+            <label className="block">
+              <span className="mb-1 block text-[11px] font-medium text-gray-600 dark:text-gray-300">Support phone</span>
+              <TextInput
+                type="tel"
+                value={supportPhone}
+                onChange={(e) => setSupportPhone(e.target.value)}
+                placeholder="(305) 555-0192"
+                disabled={readOnly}
+              />
+            </label>
+            <div className="flex items-end">
+              <Btn type="submit" variant="primary" size="sm" disabled={readOnly || savingContact || !supportEmail.trim() || !supportPhone.trim()}>
+                <Phone className="h-3.5 w-3.5" />
+                {savingContact ? 'Saving…' : 'Save for my customers'}
+              </Btn>
+            </div>
+          </form>
+        </Card>
+      )}
 
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-              <label className="inline-flex items-center gap-2 text-xs font-semibold text-gray-700 dark:text-gray-300">
-                <input
-                  type="checkbox"
-                  checked={bannerDismissible}
-                  disabled={readOnly}
-                  onChange={(e) => setBannerDismissible(e.target.checked)}
-                  className="h-4 w-4 rounded border-gray-300 text-[#117ACA]"
-                />
-                Allow customer to dismiss banner
-              </label>
+      {canEditSupportContact && onSaveCoverage && (
+        <Card className="p-4">
+          <CardHeader
+            title="Desk coverage"
+            subtitle="When you are away, the person you pick sees your customer chats and they see that person's number. Ownership does not change."
+          />
+          <form
+            className="mt-3 flex flex-wrap items-end gap-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!onSaveCoverage) return;
+              setSavingCoverage(true);
+              void onSaveCoverage(away, coverageId || null).finally(() => setSavingCoverage(false));
+            }}
+          >
+            <label className="inline-flex items-center gap-2 text-sm font-semibold text-gray-800 dark:text-gray-200">
+              <input
+                type="checkbox"
+                checked={away}
+                disabled={readOnly}
+                onChange={(e) => setAway(e.target.checked)}
+                className="h-4 w-4 rounded border-gray-300 text-[#117ACA]"
+              />
+              I'm away
+            </label>
+            <label className="block min-w-[220px] flex-1">
+              <span className="mb-1 block text-[11px] font-medium text-gray-600 dark:text-gray-300">Covers my desk</span>
+              <SelectInput value={coverageId} disabled={readOnly} onChange={(e) => setCoverageId(e.target.value)}>
+                <option value="">Select a colleague</option>
+                {coverageOptions.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.fullName} (@{a.username})
+                  </option>
+                ))}
+              </SelectInput>
+            </label>
+            <Btn type="submit" variant="primary" size="sm" disabled={readOnly || savingCoverage || (away && !coverageId)}>
+              {savingCoverage ? 'Saving…' : 'Save coverage'}
+            </Btn>
+          </form>
+        </Card>
+      )}
 
-              <div className="flex items-center gap-2">
-                {activeNotice && (
-                  <Btn
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+        <div className="lg:col-span-4">
+          <Card className="p-0 overflow-hidden">
+            <div className="border-b border-gray-200 p-4 dark:border-gray-800">
+              <CardHeader
+                title="Chats"
+                subtitle="One conversation per customer — newest messages at the bottom"
+              />
+            </div>
+            <div className="p-3 space-y-2">
+              <TextInput aria-label="Search conversations" placeholder="Search customers or messages" value={search} onChange={e => setSearch(e.target.value)} />
+              {isSuperAdmin && (
+                <SelectInput aria-label="Filter by staff desk" value={staffFilter} onChange={(e) => setStaffFilter(e.target.value)}>
+                  <option value="all">All desks</option>
+                  <option value="root">Super Administrator</option>
+                  {staffDesks.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.fullName}
+                    </option>
+                  ))}
+                </SelectInput>
+              )}
+              <SelectInput aria-label="Filter support queue" value={queue} onChange={e => setQueue(e.target.value)}>
+                <option value="all">All chats</option>
+                <option value="unread">Unread</option>
+                <option value="open">Open</option>
+                <option value="pending">Pending</option>
+                <option value="resolved">Resolved</option>
+              </SelectInput>
+            </div>
+            <div className="divide-y divide-gray-100 max-h-[680px] overflow-y-auto dark:divide-gray-800">
+              {list.length === 0 && (
+                <p className="px-5 py-8 text-center text-xs text-gray-500">No conversations match.</p>
+              )}
+              {list.map((t) => {
+                const isSelected = t.userId === activeUserId;
+                const last = t.messages[0];
+                return (
+                  <button
+                    key={t.userId}
                     type="button"
-                    variant="secondary"
-                    size="sm"
-                    disabled={readOnly || savingBanner}
-                    onClick={handleClearBanner}
+                    onClick={() => onSelectUser(t.userId)}
+                    className={`w-full px-4 py-3 text-left transition-colors cursor-pointer ${
+                      isSelected
+                        ? 'bg-[#EAF3FB] dark:bg-sky-950/40'
+                        : 'hover:bg-gray-50 dark:hover:bg-gray-800/50'
+                    }`}
                   >
-                    <Trash2 className="h-3.5 w-3.5" /> Clear Live Banner
-                  </Btn>
-                )}
+                    <div className="flex items-start gap-3">
+                      <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#117ACA] text-[12px] font-bold text-white">
+                        {initials(t.fullName)}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate text-sm font-bold text-gray-900 dark:text-white">{t.fullName}</span>
+                          <span className="shrink-0 text-[10px] text-gray-500">{relTime(t.lastMessageAt)}</span>
+                        </div>
+                        <p className="mt-0.5 truncate text-xs text-gray-600 dark:text-gray-400">
+                          {last
+                            ? `${last.sender === 'customer' ? '' : 'You: '}${last.body}`
+                            : 'No messages yet'}
+                        </p>
+                        <div className="mt-1 flex items-center gap-1.5">
+                          {(isSuperAdmin || t.covering) && t.ownerName && (
+                            <span className="truncate text-[10px] text-gray-400">
+                              {t.covering ? `Covering · ${t.ownerName}` : t.ownerName}
+                            </span>
+                          )}
+                          {t.unreadForAdmin > 0 && <Badge tone="error">{t.unreadForAdmin}</Badge>}
+                          {(t.supportStatus || 'open') !== 'open' && <Badge tone="neutral">{t.supportStatus}</Badge>}
+                        </div>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </Card>
+        </div>
+
+        <div className={`lg:col-span-8 ${deskOpen ? 'xl:col-span-5' : ''}`}>
+          <Card className="p-0 overflow-hidden flex flex-col min-h-[640px]">
+            <div className="flex items-center gap-3 border-b border-gray-200 px-4 py-3 dark:border-gray-800">
+              <span className="flex h-10 w-10 items-center justify-center rounded-full bg-[#0B5FA5] text-[12px] font-bold text-white">
+                {initials(selectedUser?.fullName || activeThread?.fullName || '?')}
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-sm font-bold text-gray-900 dark:text-white">
+                  {selectedUser?.fullName || activeThread?.fullName || 'Select a customer'}
+                </div>
+                <div className="truncate text-[11px] text-gray-500">
+                  {activeThread ? `@${activeThread.username}` : 'Open a chat from the list'}
+                  {activeThread?.email ? ` · ${activeThread.email}` : ''}
+                  {isSuperAdmin && activeThread?.ownerName ? ` · ${activeThread.ownerName}` : ''}
+                </div>
+              </div>
+              {activeNotice && <Badge tone="warning">Banner live</Badge>}
+              {(activeThread?.supportStatus || 'open') !== 'open' && (
+                <Badge tone="neutral">{activeThread?.supportStatus}</Badge>
+              )}
+              {activeUserId && (
+                <button
+                  type="button"
+                  onClick={() => setDeskOpen((v) => !v)}
+                  className={`inline-flex h-9 w-9 items-center justify-center rounded-full cursor-pointer ${
+                    deskOpen ? 'bg-[#EAF3FB] text-[#0B5FA5]' : 'text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800'
+                  }`}
+                  aria-label={deskOpen ? 'Hide chat details' : 'Show chat details'}
+                  aria-pressed={deskOpen}
+                >
+                  <PanelRight className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+
+            <div
+              ref={scroller}
+              className="flex-1 space-y-2 overflow-y-auto bg-[#e8eef4] px-4 py-4 dark:bg-slate-950/40"
+              style={{ minHeight: 360, maxHeight: 520 }}
+            >
+              {chronological.length === 0 ? (
+                <EmptyState
+                  icon={<MessageCircle className="h-5 w-5" />}
+                  title="No messages yet"
+                  detail="Say hello below. The customer sees this as a private chat with you."
+                />
+              ) : (
+                chronological.map((m) => {
+                  const mine = m.sender === 'advisor';
+                  return (
+                    <div key={m.id} className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
+                      <div
+                        className={`max-w-[78%] rounded-2xl px-3.5 py-2 text-sm shadow-sm ${
+                          mine
+                            ? 'rounded-br-md bg-[#117ACA] text-white'
+                            : 'rounded-bl-md bg-white text-gray-900 dark:bg-gray-800 dark:text-gray-100'
+                        }`}
+                      >
+                        {m.subject && m.subject !== 'Support' && m.subject !== 'Account Inquiry' && (
+                          <div className={`mb-1 text-[10px] font-semibold uppercase tracking-wide ${mine ? 'text-white/80' : 'text-gray-500'}`}>
+                            {m.subject}
+                          </div>
+                        )}
+                        <p className="whitespace-pre-line leading-relaxed">{m.body}</p>
+                        <div className={`mt-1 flex items-center justify-end gap-1 text-[10px] ${mine ? 'text-white/75' : 'text-gray-400'}`}>
+                          <span>{bubbleTime(m.createdAt)}</span>
+                          {mine && (m.readByCustomer
+                            ? <CheckCheck className="h-3 w-3" />
+                            : <Check className="h-3 w-3" />)}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            <form onSubmit={handleSend} className="border-t border-gray-200 bg-white p-3 dark:border-gray-800 dark:bg-gray-900">
+              {(savedReplies.length > 0 || !readOnly) && (
+                <div className="mb-2 flex flex-wrap gap-1.5">
+                  {savedReplies.map(reply => (
+                    <span key={reply.id} className="inline-flex rounded-full border text-[11px] dark:border-gray-700">
+                      <button type="button" className="px-2.5 py-1" onClick={() => { setCategory(reply.category); setSubject(reply.subject); setBody(reply.body); }}>{reply.label}</button>
+                      {!readOnly && <button type="button" aria-label={`Delete ${reply.label}`} className="pr-2 text-red-700" onClick={() => void storeReplies(savedReplies.filter(r => r.id !== reply.id))}>×</button>}
+                    </span>
+                  ))}
+                  {REPLY_TEMPLATES.map((tpl) => (
+                    <button
+                      key={tpl.label}
+                      type="button"
+                      disabled={readOnly}
+                      onClick={() => { setCategory(tpl.category); setSubject(tpl.subject); setBody(tpl.body); }}
+                      className="inline-flex items-center gap-1 rounded-full border border-gray-200 bg-gray-50 px-2.5 py-1 text-[11px] font-semibold text-gray-700 hover:border-[#117ACA] disabled:opacity-50 cursor-pointer dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200"
+                    >
+                      <Mail className="h-3 w-3 text-[#117ACA]" />
+                      {tpl.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {!readOnly && (
+                <div className="mb-2 flex gap-2">
+                  <TextInput aria-label="Saved reply name" placeholder="Name this reply" value={replyLabel} onChange={e => setReplyLabel(e.target.value)} />
+                  <Btn variant="secondary" size="xs" disabled={!replyLabel.trim() || !body.trim() || savedReplies.length >= 25} onClick={() => { void storeReplies([...savedReplies, {id: crypto.randomUUID(), label: replyLabel.trim(), subject, body, category}]); setReplyLabel(''); }}>Save</Btn>
+                </div>
+              )}
+              {replyError && <p className="mb-2 text-xs text-red-700" role="alert">{replyError}</p>}
+              <div className="flex items-end gap-2">
+                <textarea
+                  rows={2}
+                  disabled={readOnly || !canSendMessages}
+                  value={body}
+                  onChange={(e) => setBody(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      void handleSend();
+                    }
+                  }}
+                  placeholder="Type a message"
+                  className="min-h-[44px] flex-1 resize-none rounded-2xl border border-gray-300 bg-gray-50 px-3.5 py-2.5 text-sm text-gray-900 focus:border-[#117ACA] focus:outline-none dark:border-gray-700 dark:bg-gray-800 dark:text-white"
+                />
                 <Btn
                   type="submit"
                   variant="primary"
                   size="sm"
-                  disabled={
-                    readOnly || savingBanner || !bannerTitle.trim() || !bannerMessage.trim()
-                  }
+                  disabled={readOnly || !canSendMessages || sending || !body.trim()}
+                  className="rounded-full px-3"
                 >
-                  <BellRing className="h-3.5 w-3.5" />
-                  {savingBanner ? 'Publishing...' : 'Publish Banner to Customer'}
+                  <Send className="h-4 w-4" />
+                  {sending ? '…' : 'Send'}
                 </Btn>
               </div>
-            </div>
-          </form>
-        </Card>
+            </form>
+          </Card>
+        </div>
 
-        {/* Secure Advisor Message Composer & Thread */}
-        <Card className="p-5">
-          <CardHeader
-            title="Secure Advisor Correspondence"
-            subtitle="Send messages directly to the customer secure message center"
-          />
-
-          <div className="mt-3 flex flex-wrap gap-2">{savedReplies.map(reply => <span key={reply.id} className="inline-flex rounded border text-xs"><button type="button" className="p-2" onClick={() => { setCategory(reply.category); setSubject(reply.subject); setBody(reply.body); }}>{reply.label}</button>{!readOnly && <button type="button" aria-label={`Delete ${reply.label}`} className="p-2 text-red-700" onClick={() => void storeReplies(savedReplies.filter(r => r.id !== reply.id))}>×</button>}</span>)}</div>
-          {!readOnly && <div className="mt-2 flex gap-2"><TextInput aria-label="Saved reply name" placeholder="Name this reply" value={replyLabel} onChange={e => setReplyLabel(e.target.value)} /><Btn variant="secondary" size="xs" disabled={!replyLabel.trim() || !body.trim() || savedReplies.length >= 25} onClick={() => { void storeReplies([...savedReplies, {id: crypto.randomUUID(), label: replyLabel.trim(), subject, body, category}]); setReplyLabel(''); }}>Save current reply</Btn></div>}
-          {replyError && <p className="text-xs text-red-700" role="alert">{replyError}</p>}
-          <div className="mt-3 flex flex-wrap gap-2">
-            {REPLY_TEMPLATES.map((tpl) => (
-              <button
-                key={tpl.label}
-                type="button"
-                disabled={readOnly}
-                onClick={() => {
-                  setCategory(tpl.category);
-                  setSubject(tpl.subject);
-                  setBody(tpl.body);
-                }}
-                className="inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-gray-50 px-3 py-1 text-xs font-semibold text-gray-700 hover:border-[#117ACA] hover:bg-[#F0F7FD] hover:text-[#0B5FA5] disabled:opacity-50 cursor-pointer dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200"
-              >
-                <Mail className="h-3 w-3 text-[#117ACA]" />
-                Template: {tpl.label}
-              </button>
-            ))}
-          </div>
-
-          <form onSubmit={handleSend} className="mt-4 space-y-3">
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <label className="block">
-                <span className="mb-1 block text-[11px] font-medium text-gray-600 dark:text-gray-300">
-                  Department / Topic
-                </span>
-                <SelectInput
-                  value={category}
-                  disabled={readOnly}
-                  onChange={(e) => setCategory(e.target.value as SecureMessageCategory)}
-                  className="w-full"
-                >
-                  <option value="general">Client Services</option>
-                  <option value="wire">Wire Operations</option>
-                  <option value="dispute">Card Disputes</option>
-                  <option value="security">Fraud & Security</option>
-                  <option value="account">Statements & Tax</option>
-                </SelectInput>
-              </label>
-              <label className="block sm:col-span-2">
-                <span className="mb-1 block text-[11px] font-medium text-gray-600 dark:text-gray-300">
-                  Subject
-                </span>
-                <TextInput
-                  value={subject}
-                  disabled={readOnly}
-                  onChange={(e) => setSubject(e.target.value)}
-                  placeholder="Subject line..."
-                  className="w-full"
+        {deskOpen && activeUserId && (
+          <div className="lg:col-span-12 xl:col-span-3">
+            <Card className="p-4 min-h-[640px]">
+              <div className="mb-3 flex items-start justify-between gap-2">
+                <CardHeader
+                  title="Chat details"
+                  subtitle="Status and notes for this conversation. The customer never sees this."
                 />
-              </label>
-            </div>
-
-            <div>
-              <label className="mb-1 block text-[11px] font-medium text-gray-600 dark:text-gray-300">
-                Advisor Message
-              </label>
-              <textarea
-                rows={3}
-                disabled={readOnly}
-                value={body}
-                onChange={(e) => setBody(e.target.value)}
-                placeholder="Write an official Chase specialist response or notice..."
-                className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-[#117ACA] focus:outline-none dark:border-gray-700 dark:bg-gray-900 dark:text-white"
-              />
-            </div>
-
-            <div className="flex justify-end">
-              <Btn
-                type="submit"
-                variant="primary"
-                size="sm"
-                disabled={readOnly || !canSendMessages || sending || !body.trim()}
-              >
-                <Send className="h-3.5 w-3.5" />
-                {sending ? 'Sending...' : 'Send Advisor Message'}
-              </Btn>
-            </div>
-          </form>
-
-          <div className="mt-6 border-t border-gray-200 pt-5 dark:border-gray-800">
-            <h4 className="mb-3 text-xs font-bold uppercase tracking-wider text-gray-500">
-              Message History ({messages.length})
-            </h4>
-            {messages.length === 0 ? (
-              <EmptyState
-                icon={<AlertTriangle className="h-5 w-5" />}
-                title="No messages in this thread yet"
-                detail="Send an advisor notice above or sign in as the customer to test two-way correspondence."
-              />
-            ) : (
-              <div className="space-y-3 max-h-[420px] overflow-y-auto pr-1">
-                {messages.map((m) => {
-                  const fromCustomer = m.sender === 'customer';
-                  return (
-                    <div
-                      key={m.id}
-                      className={`rounded-lg border p-3.5 text-sm ${
-                        fromCustomer
-                          ? 'border-amber-200 bg-amber-50/50 dark:border-amber-900/50 dark:bg-amber-950/20'
-                          : 'border-sky-200 bg-sky-50/50 dark:border-sky-900/50 dark:bg-sky-950/20'
-                      }`}
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <Badge tone={fromCustomer ? 'warning' : 'info'}>
-                            {fromCustomer ? 'Customer' : 'Chase Advisor'}
-                          </Badge>
-                          <span className="font-bold text-gray-900 dark:text-white">
-                            {m.subject}
-                          </span>
-                        </div>
-                        <span className="text-xs text-gray-500">{fmtDateTime(m.createdAt)}</span>
-                      </div>
-                      <p className="mt-2 whitespace-pre-line text-gray-700 dark:text-gray-200">
-                        {m.body}
-                      </p>
-                      <div className="mt-1.5 text-[11px] text-gray-500">
-                        {m.senderName} · Category: <span className="capitalize">{m.category}</span>
-                      </div>
-                    </div>
-                  );
-                })}
+                <button
+                  type="button"
+                  onClick={() => setDeskOpen(false)}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-full text-gray-500 hover:bg-gray-100 cursor-pointer dark:hover:bg-gray-800"
+                  aria-label="Close chat details"
+                >
+                  <X className="h-4 w-4" />
+                </button>
               </div>
-            )}
+              <CustomerSupportTools
+                key={activeUserId}
+                userId={activeUserId}
+                token={token}
+                canAssignOwners={Boolean(canAssignOwners)}
+                admins={admins}
+                ownerId={activeThread?.ownerAdminId ?? users.find((u) => u.id === activeUserId)?.ownerAdminId}
+                status={activeThread?.supportStatus}
+                onRefresh={onRefresh || (async () => undefined)}
+                readOnly={readOnly}
+              />
+            </Card>
           </div>
-        </Card>
+        )}
       </div>
+
+      <Card className="p-4">
+        <button
+          type="button"
+          onClick={() => setShowTools((v) => !v)}
+          className="flex w-full items-center justify-between text-left cursor-pointer"
+        >
+          <CardHeader
+            title={`Dashboard banner · ${selectedUser?.fullName || activeThread?.fullName || 'Select a customer'}`}
+            subtitle="Optional notice at the top of this customer's online banking (separate from the chat)"
+          />
+          <ChevronDown className={`h-4 w-4 text-gray-500 transition ${showTools ? 'rotate-180' : ''}`} />
+        </button>
+        {showTools && (
+          <div className="mt-4 space-y-3">
+            <div className="flex flex-wrap gap-2">
+              {BANNER_PRESETS.map((p) => (
+                <button
+                  key={p.label}
+                  type="button"
+                  disabled={readOnly}
+                  onClick={() => {
+                    setBannerTone(p.tone);
+                    setBannerTitle(p.title);
+                    setBannerMessage(p.message);
+                    setBannerDismissible(p.dismissible);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-gray-50 px-3 py-1 text-xs font-semibold text-gray-700 hover:border-[#117ACA] disabled:opacity-50 cursor-pointer dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200"
+                >
+                  <Sparkles className="h-3 w-3 text-[#117ACA]" />
+                  {p.label}
+                </button>
+              ))}
+            </div>
+            <form onSubmit={handlePublishBanner} className="space-y-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <label className="block">
+                  <span className="mb-1 block text-[11px] font-medium text-gray-600 dark:text-gray-300">Style</span>
+                  <SelectInput
+                    value={bannerTone}
+                    disabled={readOnly}
+                    onChange={(e) => setBannerTone(e.target.value as 'info' | 'warning' | 'urgent' | 'success')}
+                    className="w-full"
+                  >
+                    <option value="info">Chase Blue Info</option>
+                    <option value="warning">Amber Compliance Hold</option>
+                    <option value="urgent">Urgent Security Alert</option>
+                    <option value="success">Green Approval / Credit</option>
+                  </SelectInput>
+                </label>
+                <label className="block sm:col-span-2">
+                  <span className="mb-1 block text-[11px] font-medium text-gray-600 dark:text-gray-300">Headline</span>
+                  <TextInput value={bannerTitle} disabled={readOnly} onChange={(e) => setBannerTitle(e.target.value)} placeholder="e.g., Wire Compliance Verification Required" className="w-full" />
+                </label>
+              </div>
+              <TextInput value={bannerMessage} disabled={readOnly} onChange={(e) => setBannerMessage(e.target.value)} placeholder="Explain what the customer needs to know…" className="w-full" />
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-gray-700 dark:text-gray-300">
+                  <input type="checkbox" checked={bannerDismissible} disabled={readOnly} onChange={(e) => setBannerDismissible(e.target.checked)} className="h-4 w-4 rounded border-gray-300 text-[#117ACA]" />
+                  Allow customer to dismiss
+                </label>
+                <div className="flex items-center gap-2">
+                  {activeNotice && (
+                    <Btn type="button" variant="secondary" size="sm" disabled={readOnly || savingBanner} onClick={handleClearBanner}>
+                      <Trash2 className="h-3.5 w-3.5" /> Clear
+                    </Btn>
+                  )}
+                  <Btn type="submit" variant="primary" size="sm" disabled={readOnly || savingBanner || !bannerTitle.trim() || !bannerMessage.trim()}>
+                    <BellRing className="h-3.5 w-3.5" />
+                    {savingBanner ? 'Publishing…' : 'Publish banner'}
+                  </Btn>
+                </div>
+              </div>
+            </form>
+          </div>
+        )}
+      </Card>
     </div>
   );
 };

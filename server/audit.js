@@ -285,7 +285,11 @@ export function inferActorType(entry, context) {
   if (actorLower === 'system' || actorLower === 'chase administrator') return 'system';
   if (context.rootAdminLower && actorLower === context.rootAdminLower) return 'super_admin';
   const admin = context.adminsByUsername.get(actorLower);
-  if (admin) return admin.role === 'auditor' ? 'auditor' : 'admin';
+  if (admin) {
+    if (admin.role === 'auditor') return 'auditor';
+    // Staff the root elevated to full Super Administrator are recorded like the root.
+    return admin.superAdmin === true ? 'super_admin' : 'admin';
+  }
   if (context.usersByUsername.has(actorLower)) return 'customer';
   return 'anonymous';
 }

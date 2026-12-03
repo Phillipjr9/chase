@@ -61,6 +61,7 @@ import {
   ProductId,
   fmtMoney,
   fetchMe,
+  fetchSupportInbox,
   sortTransactionsDesc,
   updateCardControls as apiUpdateCardControls,
   dismissAccountNotice,
@@ -75,6 +76,8 @@ import { CreditCardPage } from './CreditCardPage';
 import { CreditJourney } from './CreditJourney';
 import { DashboardSkeleton } from './Loading';
 import { useIsMobile } from '../hooks/useIsMobile';
+import { ToastStack, pushToast } from './admin/ui';
+import { showDesktopNotification, takeNewMessageIds } from '../utils/webNotify';
 
 /* Authentic Chase Online colors sampled from secure.chase.com */
 const NAVY = '#081427';
@@ -515,6 +518,69 @@ export const BankingDashboard: React.FC<Props> = ({
   const unreadAdvisorMessages = (user.messages || []).filter(
     (m) => m.sender === 'advisor' && !m.readByCustomer
   ).length;
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const userRef = useRef(user);
+  userRef.current = user;
+  const seenAdvisorMessageIds = useRef<Set<string> | null>(null);
+
+  useEffect(() => {
+    if (isImpersonating) return;
+    seenAdvisorMessageIds.current = null;
+    let active = true;
+    let pending = false;
+    const refresh = async () => {
+      if (pending) return;
+      pending = true;
+      try {
+        const inbox = await fetchSupportInbox();
+        if (!active) return;
+        const msgs = inbox.messages || [];
+        const incoming = msgs.filter((m) => m.sender === 'advisor').map((m) => ({ id: m.id, body: m.body }));
+        const taken = takeNewMessageIds(
+          seenAdvisorMessageIds.current,
+          incoming.map((m) => m.id)
+        );
+        seenAdvisorMessageIds.current = taken.seen;
+        const fresh = incoming.filter((m) => taken.fresh.includes(m.id));
+        const looking = !document.hidden && viewRef.current === 'messages';
+        if (fresh.length && !looking) {
+          const open = () => setView('messages');
+          if (document.hidden) {
+            showDesktopNotification(
+              {
+                id: fresh[0].id,
+                title: 'Support',
+                body: fresh.length === 1 ? fresh[0].body : `${fresh.length} new messages`,
+                tag: 'customer-support',
+              },
+              open
+            );
+          } else {
+            pushToast(
+              'info',
+              fresh.length === 1 ? `Support: ${fresh[0].body.slice(0, 80)}` : `${fresh.length} new messages from Support`
+            );
+          }
+        }
+        const prev = userRef.current.messages || [];
+        const same =
+          prev.length === msgs.length &&
+          prev.every((m, i) => m.id === msgs[i]?.id && m.readByAdmin === msgs[i]?.readByAdmin && m.readByCustomer === msgs[i]?.readByCustomer);
+        if (!same) onUpdateUser({ ...userRef.current, messages: msgs });
+      } catch {
+        /* inbox refresh is best-effort */
+      } finally {
+        pending = false;
+      }
+    };
+    void refresh();
+    const timer = window.setInterval(() => void refresh(), 5000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [user.id, isImpersonating, onUpdateUser]);
 
   const handleDismissNotice = async () => {
     try {
@@ -2416,6 +2482,7 @@ export const BankingDashboard: React.FC<Props> = ({
           </div>
         </div>
       )}
+      <ToastStack />
     </div>
   );
 };

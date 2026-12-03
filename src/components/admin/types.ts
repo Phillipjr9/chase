@@ -46,6 +46,141 @@ export const DEFAULT_ADMIN_CAPABILITIES: AdminCapabilities = {
   publishNotices: true,
 };
 
+/* ------------------------------------------------------------------------- */
+/* Delegated Super Administrator access                                       */
+/* ------------------------------------------------------------------------- */
+
+/** Individual Super Administrator powers the environment root can hand to a staff account. */
+export interface AdminSuperPrivileges {
+  allCustomers: boolean;
+  manageStaff: boolean;
+  promoteCustomers: boolean;
+  assignOwners: boolean;
+  overdraft: boolean;
+  manageSettings: boolean;
+  backupRestore: boolean;
+  batchEngines: boolean;
+  fullAudit: boolean;
+}
+
+export const DEFAULT_ADMIN_SUPER_PRIVILEGES: AdminSuperPrivileges = {
+  allCustomers: false,
+  manageStaff: false,
+  promoteCustomers: false,
+  assignOwners: false,
+  overdraft: false,
+  manageSettings: false,
+  backupRestore: false,
+  batchEngines: false,
+  fullAudit: false,
+};
+
+export const SUPER_PRIVILEGE_LABELS: {
+  key: keyof AdminSuperPrivileges;
+  label: string;
+  detail: string;
+}[] = [
+  {
+    key: 'allCustomers',
+    label: 'All customers (global scope)',
+    detail: 'See and manage every customer, ledger entry and conversation — not only assigned customers.',
+  },
+  {
+    key: 'manageStaff',
+    label: 'Staff accounts',
+    detail: 'Create, edit, disable, delete and link staff accounts, and reassign their customers.',
+  },
+  {
+    key: 'promoteCustomers',
+    label: 'Promote customers to staff',
+    detail: 'Turn an existing customer profile into a linked administrator or auditor.',
+  },
+  {
+    key: 'assignOwners',
+    label: 'Customer ownership',
+    detail: 'Assign or reassign which staff member owns each customer.',
+  },
+  {
+    key: 'overdraft',
+    label: 'Overdraft & unlimited amounts',
+    detail: 'Overdraft deposit accounts and post balances, transactions, transfers and schedules without dollar ceilings.',
+  },
+  {
+    key: 'manageSettings',
+    label: 'Platform settings',
+    detail: 'Change enrollment, password-recovery and support-number settings for the whole system.',
+  },
+  {
+    key: 'backupRestore',
+    label: 'Backup, restore & reset',
+    detail: 'Export or restore backups and reset the simulator environment.',
+  },
+  {
+    key: 'batchEngines',
+    label: 'Batch engines',
+    detail: 'Run scheduled-payment processing and the month-end statement close.',
+  },
+  {
+    key: 'fullAudit',
+    label: 'Full audit trail & telemetry',
+    detail: 'See every audit entry with tamper-evidence verification, plus live system telemetry.',
+  },
+];
+
+/** Resolved Super Administrator access for the signed-in operator. */
+export interface SuperAccess {
+  /** True only for the environment-configured root identity. */
+  isRoot: boolean;
+  /** Full Super Administrator access (root, or a staff account the root elevated). */
+  full: boolean;
+  /** Effective privileges — every flag is true when `full` is set. */
+  privileges: AdminSuperPrivileges;
+}
+
+export const NO_SUPER_ACCESS: SuperAccess = {
+  isRoot: false,
+  full: false,
+  privileges: DEFAULT_ADMIN_SUPER_PRIVILEGES,
+};
+
+export function hasSuperPrivilege(
+  access: SuperAccess | null | undefined,
+  key: keyof AdminSuperPrivileges
+): boolean {
+  if (!access) return false;
+  return access.full || access.privileges?.[key] === true;
+}
+
+export function resolveSuperAccess(
+  admin:
+    | {
+        isSuperAdmin?: boolean;
+        isRoot?: boolean;
+        superPrivileges?: Partial<AdminSuperPrivileges> | null;
+      }
+    | null
+    | undefined
+): SuperAccess {
+  if (!admin) return NO_SUPER_ACCESS;
+  const full = admin.isSuperAdmin === true;
+  return {
+    isRoot: admin.isRoot === true,
+    full,
+    privileges: full
+      ? SUPER_PRIVILEGE_LABELS.reduce(
+          (acc, item) => ({ ...acc, [item.key]: true }),
+          {} as AdminSuperPrivileges
+        )
+      : { ...DEFAULT_ADMIN_SUPER_PRIVILEGES, ...(admin.superPrivileges || {}) },
+  };
+}
+
+export function countSuperPrivileges(
+  privileges: Partial<AdminSuperPrivileges> | null | undefined
+): number {
+  return SUPER_PRIVILEGE_LABELS.filter((item) => privileges?.[item.key] === true).length;
+}
+
 export interface AdminUserRow {
   id: string;
   username: string;
@@ -161,9 +296,15 @@ export interface AdminAccountRow {
   supportContact?: { email: string; phone: string };
   permissions?: AdminPermissions;
   capabilities?: AdminCapabilities;
+  /** Full Super Administrator access granted by the root. */
+  superAdmin?: boolean;
+  /** Individual Super Administrator powers granted by the root. */
+  superPrivileges?: AdminSuperPrivileges;
   customerCount?: number;
   unreadCount?: number;
   lastActivity?: string | null;
+  away?: boolean;
+  coverageAdminId?: string | null;
 }
 
 export interface LinkedCheckingAccount {

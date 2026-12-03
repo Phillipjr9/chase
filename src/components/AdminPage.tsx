@@ -38,11 +38,10 @@ import { Footer } from './Footer';
 import { Header } from './Header';
 import { Spinner } from './Loading';
 import { AccountPatchPayload, AccountsTab, LedgerTab } from './admin/AccountsLedgerTab';
-import { CustomerSupportTools } from './admin/CustomerSupportTools';
 import { AdminMessageThread, MessagesSupportTab } from './admin/MessagesSupportTab';
 import { AuditTrailTab } from './admin/AuditTrailTab';
 import { OperationsTab, SettingsTab } from './admin/OperationsSettingsTab';
-import { OverviewTab } from './admin/OverviewTab';
+import { DeskOverview, OverviewTab } from './admin/OverviewTab';
 import { UsersTab } from './admin/UsersTab';
 import { WealthCreditTab } from './admin/WealthCreditTab';
 import {
@@ -51,6 +50,7 @@ import {
   AdminCapabilities,
   AdminMetrics,
   AdminPermissions,
+  AdminSuperPrivileges,
   AdminTab,
   AdminUserRow,
   AuditEntry,
@@ -61,10 +61,15 @@ import {
   DEFAULT_ADMIN_PERMISSIONS,
   GlobalTransaction,
   LinkedCheckingAccount,
+  NO_SUPER_ACCESS,
   OverviewAnalytics,
   SimulatorSettings,
+  SuperAccess,
   adminFetch,
+  countSuperPrivileges,
+  hasSuperPrivilege,
   inputDate,
+  resolveSuperAccess,
 } from './admin/types';
 import {
   Avatar,
@@ -79,6 +84,7 @@ import {
   pushToast,
 } from './admin/ui';
 import type { SegmentKey } from '../data/chaseData';
+import { showDesktopNotification, takeNewMessageIds } from '../utils/webNotify';
 
 /* Authentic Chase Online colors sampled from secure.chase.com (same as BankingDashboard) */
 const NAVY = '#081427';
@@ -98,12 +104,21 @@ const stringifyUserJson = (user: User) =>
 
 export const AdminPage: React.FC<{
   initialToken?: string;
-  initialAdmin?: { username: string; label: string; role?: 'admin' | 'auditor'; isSuperAdmin?: boolean; linkedUserId?: string | null } | null;
+  initialAdmin?: {
+    username: string;
+    label: string;
+    role?: 'admin' | 'auditor';
+    isSuperAdmin?: boolean;
+    isRoot?: boolean;
+    superPrivileges?: AdminSuperPrivileges;
+    linkedUserId?: string | null;
+  } | null;
   onTokenChange?: (token: string) => void;
   onExit: () => void;
   onImpersonate: (user: User, token: string) => void;
   onSwitchToCustomer?: (user: User, token: string) => void;
-}> = ({ initialToken = '', initialAdmin = null, onTokenChange, onExit, onImpersonate, onSwitchToCustomer }) => {
+  onAccessRevoked?: () => void | Promise<void>;
+}> = ({ initialToken = '', initialAdmin = null, onTokenChange, onExit, onImpersonate, onSwitchToCustomer, onAccessRevoked }) => {
   const [token, setToken] = useState<string>(() => initialToken || readAdminToken());
   const [authenticated, setAuthenticated] = useState<boolean>(() =>
     Boolean((initialToken || readAdminToken()) && initialAdmin)
@@ -115,7 +130,8 @@ export const AdminPage: React.FC<{
     initialAdmin?.role || 'admin'
   );
   const [currentAdminUsername, setCurrentAdminUsername] = useState(initialAdmin?.username || '');
-  const [isSuperAdmin, setIsSuperAdmin] = useState(initialAdmin?.isSuperAdmin === true);
+  // Resolved Super Administrator access: environment root, full delegate, or chosen privileges.
+  const [superAccess, setSuperAccess] = useState<SuperAccess>(() => resolveSuperAccess(initialAdmin));
   const [linkedUserId, setLinkedUserId] = useState<string | null>(initialAdmin?.linkedUserId || null);
   const [linkedCheckingAccounts, setLinkedCheckingAccounts] = useState<LinkedCheckingAccount[]>([]);
   const [permissions, setPermissions] = useState<AdminPermissions>(DEFAULT_ADMIN_PERMISSIONS);
@@ -136,6 +152,9 @@ export const AdminPage: React.FC<{
   const [headerSupportOpen, setHeaderSupportOpen] = useState(false);
   const [headerSupportEmail, setHeaderSupportEmail] = useState('');
   const [headerSupportPhone, setHeaderSupportPhone] = useState('');
+  const [ownAway, setOwnAway] = useState(false);
+  const [ownCoverageAdminId, setOwnCoverageAdminId] = useState<string | null>(null);
+  const [coverageOptions, setCoverageOptions] = useState<{ id: string; fullName: string; username: string }[]>([]);
   const [quickSearchOpen, setQuickSearchOpen] = useState(false);
   const [quickSearchQuery, setQuickSearchQuery] = useState('');
 
@@ -168,6 +187,11 @@ export const AdminPage: React.FC<{
   const [alertsOpen, setAlertsOpen] = useState(false);
   const [alertsRead, setAlertsRead] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const tabRef = useRef(tab);
+  tabRef.current = tab;
+  const selectedUserIdRef = useRef<string | null>(null);
+  const openChatRef = useRef<(userId: string) => void>(() => {});
+  const seenSupportMessageIds = useRef<Set<string> | null>(null);
 
   // Bumped to scroll the Customers tab straight to the Ledger History Generator
   const [historyFocusSignal, setHistoryFocusSignal] = useState(0);
@@ -204,6 +228,35 @@ export const AdminPage: React.FC<{
 
   const isReadOnly = currentAdminRole === 'auditor';
   const t = (en: string, es: string) => (spanishMode ? es : en);
+
+  /* Super Administrator access: the environment root, a staff account the root gave
+   * full access to, or the individual powers the root chose to delegate. */
+  const isSuperAdmin = superAccess.full;
+  const isRootAdmin = superAccess.isRoot;
+  const canManageStaff = hasSuperPrivilege(superAccess, 'manageStaff');
+  const canPromoteCustomers = hasSuperPrivilege(superAccess, 'promoteCustomers');
+  const canAssignOwners = hasSuperPrivilege(superAccess, 'assignOwners');
+  const canOverdraft = hasSuperPrivilege(superAccess, 'overdraft');
+  const canManageSettings = hasSuperPrivilege(superAccess, 'manageSettings');
+  const canBackupRestore = hasSuperPrivilege(superAccess, 'backupRestore');
+  const canRunBatchEngines = hasSuperPrivilege(superAccess, 'batchEngines');
+  const canSeeFullAudit = hasSuperPrivilege(superAccess, 'fullAudit');
+  const canSeeSettings =
+    canManageStaff || canManageSettings || canBackupRestore || canSeeFullAudit;
+  // Full Super Administrators are never limited by the per-customer permission/capability toggles.
+  const effectivePermissions = isSuperAdmin ? DEFAULT_ADMIN_PERMISSIONS : permissions;
+  const effectiveCapabilities = isSuperAdmin ? DEFAULT_ADMIN_CAPABILITIES : capabilities;
+  const hasAnySuperPrivilege =
+    isSuperAdmin || Object.values(superAccess.privileges || {}).some(Boolean);
+  const consoleLabel = isSuperAdmin
+    ? isRootAdmin
+      ? 'Super Administrator'
+      : 'Super Administrator (delegated)'
+    : isReadOnly
+      ? 'Auditor Console (Read-Only)'
+      : hasAnySuperPrivilege
+        ? 'Administrator · Super Admin powers'
+        : 'Limited Administrator';
 
   // ⌘K / Ctrl+K opens Chase Online global search bar
   useEffect(() => {
@@ -296,6 +349,20 @@ export const AdminPage: React.FC<{
   rangeRef.current = range;
   const onTokenChangeRef = useRef(onTokenChange);
   onTokenChangeRef.current = onTokenChange;
+  const onAccessRevokedRef = useRef(onAccessRevoked);
+  onAccessRevokedRef.current = onAccessRevoked;
+  const leaveAdminSession = useCallback((message: string) => {
+    tokenRef.current = '';
+    writeAdminToken(null);
+    onTokenChangeRef.current?.('');
+    setToken('');
+    setAuthenticated(false);
+    setSuperAccess(NO_SUPER_ACCESS);
+    setLinkedUserId(null);
+    setTab('overview');
+    setLoginError(message);
+    void onAccessRevokedRef.current?.();
+  }, []);
 
   const hydrateSession = useCallback(
     async (candidateToken: string) => {
@@ -307,9 +374,14 @@ export const AdminPage: React.FC<{
             label: string;
             role: 'admin' | 'auditor';
             isSuperAdmin?: boolean;
+            isRoot?: boolean;
+            superPrivileges?: AdminSuperPrivileges;
             linkedUserId?: string | null;
             linkedCheckingAccounts?: LinkedCheckingAccount[];
             supportContact?: { email: string; phone: string };
+            away?: boolean;
+            coverageAdminId?: string | null;
+            coverageOptions?: { id: string; fullName: string; username: string }[];
             permissions: AdminPermissions;
             capabilities?: AdminCapabilities;
           };
@@ -324,9 +396,15 @@ export const AdminPage: React.FC<{
           writeAdminToken(resolvedTok);
           onTokenChangeRef.current?.(resolvedTok);
         }
-        const superFlag = me.admin.isSuperAdmin === true;
-        setIsSuperAdmin(superFlag);
-        if (!superFlag) {
+        const nextAccess = resolveSuperAccess(me.admin);
+        setSuperAccess(nextAccess);
+        const settingsVisible =
+          nextAccess.full ||
+          nextAccess.privileges.manageStaff ||
+          nextAccess.privileges.manageSettings ||
+          nextAccess.privileges.backupRestore ||
+          nextAccess.privileges.fullAudit;
+        if (!settingsVisible) {
           setTab((prev) => (prev === 'settings' ? 'overview' : prev));
         }
         setPermissions(me.admin.permissions || DEFAULT_ADMIN_PERMISSIONS);
@@ -334,6 +412,9 @@ export const AdminPage: React.FC<{
         setLinkedUserId(me.admin.linkedUserId || null);
         setLinkedCheckingAccounts(me.admin.linkedCheckingAccounts || []);
         if (me.admin.supportContact) setOwnSupportContact(me.admin.supportContact);
+        setOwnAway(me.admin.away === true);
+        setOwnCoverageAdminId(me.admin.coverageAdminId || null);
+        if (me.admin.coverageOptions) setCoverageOptions(me.admin.coverageOptions);
         setAdminName(me.admin.label);
         setCurrentAdminRole(me.admin.role || 'admin');
         setCurrentAdminUsername(me.admin.username);
@@ -390,14 +471,7 @@ export const AdminPage: React.FC<{
       } catch (err) {
         if (!mountedRef.current || authSeqRef.current !== seq) return;
         if (err instanceof AdminApiError && err.status === 401) {
-          tokenRef.current = '';
-          writeAdminToken(null);
-          onTokenChangeRef.current?.('');
-          setToken('');
-          setAuthenticated(false);
-          setIsSuperAdmin(false);
-          setLinkedUserId(null);
-          setTab('overview');
+          leaveAdminSession('Your administrator access was removed. You can keep using online banking as a customer.');
         } else {
           notify('error', err instanceof Error ? err.message : 'Could not verify admin session.');
         }
@@ -433,28 +507,22 @@ export const AdminPage: React.FC<{
     const timer = window.setInterval(() => {
       void loadData().catch((err) => {
         if (err instanceof AdminApiError && err.status === 401) {
-          tokenRef.current = '';
-          writeAdminToken(null);
-          onTokenChangeRef.current?.('');
-          setToken('');
-          setAuthenticated(false);
-          setIsSuperAdmin(false);
-          setLinkedUserId(null);
-          setTab('overview');
-          setLoginError('Your administrator session expired or was revoked. Please sign in again.');
+          leaveAdminSession('Your administrator access was removed. You can keep using online banking as a customer.');
         }
       });
     }, 30000);
     return () => window.clearInterval(timer);
   }, [authenticated, token, loadData]);
 
-  // Refresh only the support inbox & operator permissions frequently; handle 401 session revocation cleanly.
+  // Refresh the support inbox even when the tab is in the background so desktop
+  // alerts can fire. Super Administrator gets the same alerts while this console is open.
   useEffect(() => {
     if (!authenticated || !token) return;
+    seenSupportMessageIds.current = null;
     let active = true;
     let pending = false;
     const refresh = async () => {
-      if (pending || document.hidden) return;
+      if (pending) return;
       pending = true;
       try {
         const result = await api<{ threads: AdminMessageThread[] }>('/api/admin/messages', {}, token);
@@ -464,31 +532,60 @@ export const AdminPage: React.FC<{
             capabilities?: AdminCapabilities;
             role: 'admin' | 'auditor';
             isSuperAdmin?: boolean;
+            isRoot?: boolean;
+            superPrivileges?: AdminSuperPrivileges;
             linkedUserId?: string | null;
             linkedCheckingAccounts?: LinkedCheckingAccount[];
             supportContact?: { email: string; phone: string };
+            away?: boolean;
+            coverageAdminId?: string | null;
+            coverageOptions?: { id: string; fullName: string; username: string }[];
           };
         }>('/api/admin/me', {}, token);
         if (active) {
           setMessageThreads(result.threads);
+          const incoming = result.threads.flatMap((t) =>
+            (t.messages || [])
+              .filter((m) => m.sender === 'customer')
+              .map((m) => ({ id: m.id, threadId: t.userId, title: t.fullName, body: m.body }))
+          );
+          const taken = takeNewMessageIds(seenSupportMessageIds.current, incoming.map((m) => m.id));
+          seenSupportMessageIds.current = taken.seen;
+          const fresh = incoming.filter((m) => taken.fresh.includes(m.id));
+          const lookingAt = (threadId: string) =>
+            !document.hidden && tabRef.current === 'messages' && selectedUserIdRef.current === threadId;
+          const actionable = fresh.filter((m) => !lookingAt(m.threadId));
+          if (actionable.length === 1) {
+            const msg = actionable[0];
+            const open = () => openChatRef.current(msg.threadId);
+            if (document.hidden) showDesktopNotification({ id: msg.id, title: msg.title, body: msg.body, tag: `admin-${msg.threadId}` }, open);
+            else notify('info', `${msg.title}: ${msg.body.slice(0, 80)}`);
+          } else if (actionable.length > 1) {
+            const open = () => openChatRef.current(actionable[0].threadId);
+            if (document.hidden) {
+              showDesktopNotification(
+                { id: actionable[0].id, title: `${actionable.length} new messages`, body: actionable.map((m) => m.title).slice(0, 3).join(', '), tag: 'admin-inbox' },
+                open
+              );
+            } else {
+              notify('info', `${actionable.length} new customer messages`);
+            }
+          }
           setPermissions(me.admin.permissions || DEFAULT_ADMIN_PERMISSIONS);
           if (me.admin.capabilities) setCapabilities(me.admin.capabilities);
           setCurrentAdminRole(me.admin.role || 'admin');
+          // Super Administrator access can be granted or revoked at any moment by the root.
+          setSuperAccess(resolveSuperAccess(me.admin));
           setLinkedUserId(me.admin.linkedUserId || null);
           setLinkedCheckingAccounts(me.admin.linkedCheckingAccounts || []);
           if (me.admin.supportContact) setOwnSupportContact(me.admin.supportContact);
+          setOwnAway(me.admin.away === true);
+          setOwnCoverageAdminId(me.admin.coverageAdminId || null);
+          if (me.admin.coverageOptions) setCoverageOptions(me.admin.coverageOptions);
         }
       } catch (err) {
         if (active && err instanceof AdminApiError && err.status === 401) {
-          tokenRef.current = '';
-          writeAdminToken(null);
-          onTokenChangeRef.current?.('');
-          setToken('');
-          setAuthenticated(false);
-          setIsSuperAdmin(false);
-          setLinkedUserId(null);
-          setTab('overview');
-          setLoginError('Your administrator session expired or was revoked. Please sign in again.');
+          leaveAdminSession('Your administrator access was removed. You can keep using online banking as a customer.');
         }
       } finally {
         pending = false;
@@ -529,6 +626,8 @@ export const AdminPage: React.FC<{
           label: string;
           role: 'admin' | 'auditor';
           isSuperAdmin?: boolean;
+          isRoot?: boolean;
+          superPrivileges?: AdminSuperPrivileges;
           permissions?: AdminPermissions;
           capabilities?: AdminCapabilities;
           linkedUserId?: string | null;
@@ -545,7 +644,7 @@ export const AdminPage: React.FC<{
       setAdminName(res.admin.label);
       setCurrentAdminRole(res.admin.role || 'admin');
       setCurrentAdminUsername(res.admin.username);
-      setIsSuperAdmin(res.admin.isSuperAdmin === true);
+      setSuperAccess(resolveSuperAccess(res.admin));
       setPermissions(res.admin.permissions || DEFAULT_ADMIN_PERMISSIONS);
       setCapabilities(res.admin.capabilities || DEFAULT_ADMIN_CAPABILITIES);
       setLinkedUserId(res.admin.linkedUserId || null);
@@ -574,7 +673,7 @@ export const AdminPage: React.FC<{
     onTokenChangeRef.current?.('');
     setToken('');
     setAuthenticated(false);
-    setIsSuperAdmin(false);
+    setSuperAccess(NO_SUPER_ACCESS);
     setLinkedUserId(null);
     setTab('overview');
     setOwnerFilter('all');
@@ -626,6 +725,10 @@ export const AdminPage: React.FC<{
       setBusy(false);
     }
   };
+  selectedUserIdRef.current = selectedUser?.id || null;
+  openChatRef.current = (userId: string) => {
+    void selectUserAndMaybeGo(userId, 'messages');
+  };
 
   const impersonateById = async (id: string, fullName?: string) => {
     setBusy(true);
@@ -647,7 +750,7 @@ export const AdminPage: React.FC<{
 
 
   const handlePromote = async (role: 'admin' | 'auditor' = 'admin'): Promise<boolean> => {
-    if (!selectedUser || !isSuperAdmin) return false;
+    if (!selectedUser || !canPromoteCustomers) return false;
     setBusy(true);
     try {
       await api(`/api/admin/users/${encodeURIComponent(selectedUser.id)}/promote`, {
@@ -670,7 +773,7 @@ export const AdminPage: React.FC<{
   };
 
   const handleAssignOwner = async (userId: string, adminId: string | null): Promise<boolean> => {
-    if (!isSuperAdmin) return false;
+    if (!canAssignOwners) return false;
     setBusy(true);
     try {
       const res = await api<{ user: User }>(
@@ -1442,7 +1545,7 @@ export const AdminPage: React.FC<{
         setUserJson(stringifyUserJson(res.user));
       }
       await loadData();
-      notify('success', 'Secure advisor message delivered to customer inbox.');
+      notify('success', 'Message sent.');
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'Could not send message.');
     } finally {
@@ -1503,9 +1606,12 @@ export const AdminPage: React.FC<{
   const handleSaveSettings = async () => {
     setBusy(true);
     try {
-      /* Support numbers are super-admin only — never send them from another admin. */
-      const payload: SimulatorSettings = isSuperAdmin
-        ? simulatorSettings
+      /* Support numbers are Super Administrator (Platform Settings) only — never send them from another admin.
+       * The default (root) support contact stays with the environment root, so delegates omit it. */
+      const payload: SimulatorSettings = canManageSettings
+        ? isRootAdmin
+          ? simulatorSettings
+          : { ...simulatorSettings, rootSupportContact: undefined }
         : {
             allowEnrollment: simulatorSettings.allowEnrollment,
             allowCustomerPasswordReset: simulatorSettings.allowCustomerPasswordReset,
@@ -1532,6 +1638,8 @@ export const AdminPage: React.FC<{
     role: 'admin' | 'auditor';
     createCustomerProfile?: boolean;
     email?: string;
+    superAdmin?: boolean;
+    superPrivileges?: AdminSuperPrivileges;
   }): Promise<boolean> => {
     setBusy(true);
     try {
@@ -1540,11 +1648,16 @@ export const AdminPage: React.FC<{
         body: JSON.stringify(payload),
       });
       await loadData();
+      const superNote = res.admin.superAdmin
+        ? ' Full Super Administrator access granted.'
+        : countSuperPrivileges(res.admin.superPrivileges) > 0
+          ? ` ${countSuperPrivileges(res.admin.superPrivileges)} Super Administrator privilege(s) granted.`
+          : '';
       notify(
         'success',
         res.user
-          ? `Created ${res.admin.role} account @${res.admin.username} with linked personal customer profile.`
-          : `Created ${res.admin.role} account @${res.admin.username}.`
+          ? `Created ${res.admin.role} account @${res.admin.username} with linked personal customer profile.${superNote}`
+          : `Created ${res.admin.role} account @${res.admin.username}.${superNote}`
       );
       return true;
     } catch (err) {
@@ -1567,6 +1680,10 @@ export const AdminPage: React.FC<{
       password?: string;
       permissions?: AdminPermissions;
       capabilities?: AdminCapabilities;
+      superAdmin?: boolean;
+      superPrivileges?: AdminSuperPrivileges;
+      away?: boolean;
+      coverageAdminId?: string | null;
       replacementAdminId?: string | null;
     }
   ): Promise<boolean> => {
@@ -1634,8 +1751,28 @@ export const AdminPage: React.FC<{
     replacementAdminId?: string | null
   ): Promise<boolean> => {
     const target = adminAccounts.find((a) => a.id === adminId);
-    if (!target) return false;
-    return handleDeleteAdmin(target, replacementAdminId);
+    if (!target?.linkedUserId) return false;
+    setBusy(true);
+    try {
+      const body: Record<string, unknown> = { confirm: true };
+      if (replacementAdminId !== undefined) body.replacementAdminId = replacementAdminId;
+      const res = await api<{ ok: boolean; reassignedCount?: number; preservedCustomerId?: string | null }>(
+        `/api/admin/users/${encodeURIComponent(target.linkedUserId)}/demote`,
+        { method: 'POST', body: JSON.stringify(body) }
+      );
+      await loadData();
+      if (selectedUser) {
+        await loadSelectedUser(selectedUser.id).catch(() => undefined);
+      }
+      const suffix = res.reassignedCount ? ` Reassigned ${res.reassignedCount} customer(s).` : '';
+      notify('success', `Demoted @${target.username} to a customer. Staff access is gone.${suffix}`);
+      return true;
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Could not demote this administrator.');
+      return false;
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleLinkCustomer = async (
@@ -1731,13 +1868,33 @@ export const AdminPage: React.FC<{
       onTokenChangeRef.current?.('');
       setToken('');
       setAuthenticated(false);
-      setIsSuperAdmin(false);
+      setSuperAccess(NO_SUPER_ACCESS);
       setLinkedUserId(null);
       setTab('overview');
       setLoginError('Password updated. Please sign in with your new administrator password.');
       return true;
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'Could not change password.');
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSaveCoverage = async (away: boolean, coverageAdminId: string | null): Promise<boolean> => {
+    setBusy(true);
+    try {
+      const res = await api<{ away: boolean; coverageAdminId: string | null }>('/api/admin/me/coverage', {
+        method: 'PUT',
+        body: JSON.stringify({ away, coverageAdminId }),
+      });
+      setOwnAway(res.away);
+      setOwnCoverageAdminId(res.coverageAdminId);
+      notify('success', res.away ? 'Desk set away. Coverage will see your customer chats.' : 'You are back on your desk.');
+      await loadData();
+      return true;
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Could not update desk coverage.');
       return false;
     } finally {
       setBusy(false);
@@ -1866,7 +2023,7 @@ export const AdminPage: React.FC<{
     esLabel: string;
     badge?: number;
   }[] = [
-    { id: 'overview', label: 'Overview', esLabel: 'Resumen' },
+    { id: 'overview', label: isSuperAdmin || isReadOnly ? 'Overview' : 'My desk', esLabel: isSuperAdmin || isReadOnly ? 'Resumen' : 'Mi escritorio' },
     { id: 'users', label: 'Customers', esLabel: 'Clientes', badge: metrics?.users ?? users.length },
     { id: 'accounts', label: 'Accounts & cards', esLabel: 'Cuentas y tarjetas', badge: metrics?.accounts },
     { id: 'transactions', label: 'Ledger & statements', esLabel: 'Movimientos y estados' },
@@ -1879,8 +2036,8 @@ export const AdminPage: React.FC<{
     { id: 'wealth', label: 'Wealth, rewards & credit', esLabel: 'Inversiones, puntos y crédito' },
     {
       id: 'messages',
-      label: 'Messages & notices',
-      esLabel: 'Mensajes y avisos',
+      label: 'Messages',
+      esLabel: 'Mensajes',
       badge: unreadMessagesCount > 0 ? unreadMessagesCount : undefined,
     },
     {
@@ -1888,17 +2045,17 @@ export const AdminPage: React.FC<{
       label: 'Audit log',
       esLabel: 'Auditoría',
       badge:
-        isSuperAdmin && auditStats && auditStats.failedCount + auditStats.blockedCount > 0
+        canSeeFullAudit && auditStats && auditStats.failedCount + auditStats.blockedCount > 0
           ? auditStats.failedCount + auditStats.blockedCount
           : undefined,
     },
-    ...(isSuperAdmin ? [{ id: 'settings' as const, label: 'Settings & backup', esLabel: 'Configuración y respaldo' }] : []),
+    ...(canSeeSettings ? [{ id: 'settings' as const, label: 'Settings & backup', esLabel: 'Configuración y respaldo' }] : []),
   ];
 
   // Live Alerts (identical pattern to BankingDashboard.tsx)
   const adminAlerts = useMemo(() => {
     const list: { id: string; title: string; detail: string; action: () => void }[] = [];
-    if (isSuperAdmin) {
+    if (canSeeFullAudit) {
       const recentSecurityIssues = audit
         .filter((e) => (e.outcome === 'failed' || e.outcome === 'blocked') && Date.now() - Date.parse(e.createdAt || '') <= 24 * 60 * 60 * 1000)
         .slice(0, 4);
@@ -2241,11 +2398,7 @@ export const AdminPage: React.FC<{
               </button>
               <span className="hidden sm:inline-block h-4 w-px bg-white/25" />
               <span className="hidden sm:inline-block text-[12px] font-semibold tracking-wide uppercase text-blue-200 truncate">
-                {isSuperAdmin
-                  ? 'Super Administrator'
-                  : isReadOnly
-                    ? 'Auditor Console (Read-Only)'
-                    : 'Limited Administrator'}
+                {consoleLabel}
               </span>
             </div>
 
@@ -2279,7 +2432,7 @@ export const AdminPage: React.FC<{
               </button>
 
               {/* Support Contact — accessible for active limited admins to set their customer support email & phone */}
-              {!isSuperAdmin && !isReadOnly && (
+              {!isRootAdmin && !isReadOnly && (
                 <button
                   type="button"
                   onClick={() => {
@@ -2296,7 +2449,7 @@ export const AdminPage: React.FC<{
               )}
 
               {/* Change Own Password — accessible for all non-root admins & auditors */}
-              {!isSuperAdmin && (
+              {!isRootAdmin && (
                 <button
                   type="button"
                   onClick={() => {
@@ -2624,11 +2777,11 @@ export const AdminPage: React.FC<{
                 style={{ borderColor: BTN_BLUE, color: BTN_BLUE }}
               >
                 <ArrowDownLeft className="w-3.5 h-3.5" />
-                {isSuperAdmin ? 'Deposit / Overdraft Balance' : 'Deposit / Adjust Balance'}
+                {canOverdraft ? 'Deposit / Overdraft Balance' : 'Deposit / Adjust Balance'}
               </button>
             )}
 
-            {!isReadOnly && selectedUser && permissions.generateActivity && (
+            {!isReadOnly && selectedUser && effectivePermissions.generateActivity && (
               <button
                 type="button"
                 disabled={busy}
@@ -2702,6 +2855,7 @@ export const AdminPage: React.FC<{
       {/* 4. Main Workspace Container */}
       <main className="flex-1 max-w-[1380px] w-full mx-auto px-4 sm:px-8 py-6">
         {tab === 'overview' && (
+          isSuperAdmin || isReadOnly ? (
           <OverviewTab
             metrics={metrics}
             analytics={analytics}
@@ -2719,6 +2873,17 @@ export const AdminPage: React.FC<{
               void selectUserAndMaybeGo(id, 'users').then(() => setHistoryFocusSignal((n) => n + 1));
             }}
           />
+          ) : (
+          <DeskOverview
+            users={users}
+            threads={messageThreads}
+            ownSupportContact={ownSupportContact}
+            away={ownAway}
+            onOpenChat={(id) => void selectUserAndMaybeGo(id, 'messages')}
+            onOpenCustomers={() => setTab('users')}
+            onOpenMessages={() => setTab('messages')}
+          />
+          )
         )}
 
         {tab === 'users' && (
@@ -2731,17 +2896,17 @@ export const AdminPage: React.FC<{
             isReadOnly={isReadOnly}
             busy={busy}
             onSelectUser={(id) => void selectUserAndMaybeGo(id)}
-            isSuperAdmin={isSuperAdmin}
+            superAccess={superAccess}
             isLinkedAdmin={adminAccounts.some(a => a.linkedUserId === selectedUser?.id)}
             ownerFilter={ownerFilter}
             onOwnerFilterChange={setOwnerFilter}
             onPromote={handlePromote}
             onRevokeLinkedAdmin={handleRevokeLinkedAdmin}
             onAssignOwner={handleAssignOwner}
-            canCreateUsers={permissions.createUsers}
-            canGenerateActivity={permissions.generateActivity}
+            canCreateUsers={effectivePermissions.createUsers}
+            canGenerateActivity={effectivePermissions.generateActivity}
             focusGeneratorSignal={historyFocusSignal}
-            capabilities={capabilities}
+            capabilities={effectiveCapabilities}
             onCreateUser={handleCreateUser}
             onBulkUsers={handleBulkUsers}
             onSaveUserObject={handleSaveUserObject}
@@ -2762,8 +2927,8 @@ export const AdminPage: React.FC<{
           <AccountsTab
             users={users}
             selectedUser={selectedUser}
-            isReadOnly={isReadOnly || (!isSuperAdmin && !capabilities.manageAccounts)}
-            isSuperAdmin={isSuperAdmin}
+            isReadOnly={isReadOnly || !effectiveCapabilities.manageAccounts}
+            canOverdraft={canOverdraft}
             busy={busy}
             onSelectUser={(id) => void selectUserAndMaybeGo(id)}
             onCreateAccount={handleCreateAccount}
@@ -2771,7 +2936,7 @@ export const AdminPage: React.FC<{
             onDeleteAccount={handleDeleteAccount}
             onBulkAccounts={handleBulkAccounts}
             onCreateLedgerEntry={handleCreateLedgerEntry}
-            onOverdraftAccount={isSuperAdmin ? handleOverdraftAccount : undefined}
+            onOverdraftAccount={canOverdraft ? handleOverdraftAccount : undefined}
           />
         )}
 
@@ -2780,7 +2945,7 @@ export const AdminPage: React.FC<{
             users={users}
             selectedUser={selectedUser}
             globalTransactions={globalTransactions}
-            isReadOnly={isReadOnly || (!isSuperAdmin && !capabilities.editLedger)}
+            isReadOnly={isReadOnly || !effectiveCapabilities.editLedger}
             busy={busy}
             onSelectUser={(id) => void selectUserAndMaybeGo(id)}
             onCreateLedgerEntry={handleCreateLedgerEntry}
@@ -2795,7 +2960,8 @@ export const AdminPage: React.FC<{
             selectedUser={selectedUser}
             globalDisputes={analytics?.disputes || []}
             isReadOnly={isReadOnly}
-            isSuperAdmin={isSuperAdmin}
+            canRunBatchEngines={canRunBatchEngines}
+            canOverdraft={canOverdraft}
             busy={busy}
             linkedCheckingAccounts={linkedCheckingAccounts}
             onSendFromChecking={linkedCheckingAccounts.length > 0 ? handleSendFromLinkedChecking : undefined}
@@ -2811,8 +2977,8 @@ export const AdminPage: React.FC<{
             onSetDisputeStatus={handleSetDisputeStatus}
             onIssueRefund={handleIssueRefund}
             onCreateLedgerEntry={handleCreateLedgerEntry}
-            onProcessScheduled={isSuperAdmin ? handleProcessScheduled : undefined}
-            onRunMonthEndClose={isSuperAdmin ? handleRunMonthEndClose : undefined}
+            onProcessScheduled={canRunBatchEngines ? handleProcessScheduled : undefined}
+            onRunMonthEndClose={canRunBatchEngines ? handleRunMonthEndClose : undefined}
           />
         )}
 
@@ -2820,8 +2986,8 @@ export const AdminPage: React.FC<{
           <WealthCreditTab
             users={users}
             selectedUser={selectedUser}
-            isReadOnly={isReadOnly || (!isSuperAdmin && !capabilities.manageCustomerAccess)}
-            isSuperAdmin={isSuperAdmin}
+            isReadOnly={isReadOnly || !effectiveCapabilities.manageCustomerAccess}
+            canOverdraft={canOverdraft}
             busy={busy}
             onSelectUser={(id) => void selectUserAndMaybeGo(id)}
             onSaveUserObject={handleSaveUserObject}
@@ -2829,27 +2995,35 @@ export const AdminPage: React.FC<{
         )}
 
         {tab === 'messages' && (
-          <>
-          {selectedUser && <CustomerSupportTools key={selectedUser.id} userId={selectedUser.id} token={token} isSuperAdmin={isSuperAdmin} admins={adminAccounts} ownerId={users.find(u => u.id === selectedUser.id)?.ownerAdminId} status={messageThreads.find(t => t.userId === selectedUser.id)?.supportStatus} onRefresh={() => loadData()} readOnly={isReadOnly} />}
           <MessagesSupportTab
             token={token}
             users={users}
             selectedUser={selectedUser}
             threads={messageThreads}
             readOnly={isReadOnly}
+            isSuperAdmin={isSuperAdmin}
+            canAssignOwners={canAssignOwners}
+            canEditSupportContact={!isRootAdmin && !isReadOnly}
+            ownSupportContact={ownSupportContact}
+            ownAway={ownAway}
+            ownCoverageAdminId={ownCoverageAdminId}
+            coverageOptions={coverageOptions}
+            admins={adminAccounts}
+            onRefresh={() => loadData()}
+            onSaveSupportContact={handleUpdateOwnSupportContact}
+            onSaveCoverage={handleSaveCoverage}
             onSelectUser={(id) => void selectUserAndMaybeGo(id)}
-            canSendMessages={permissions.sendMessages}
+            canSendMessages={effectivePermissions.sendMessages}
             onSendAdvisorMessage={handleSendAdvisorMessage}
             onMarkThreadRead={handleMarkThreadRead}
             onUpdateAccountNotice={handleUpdateAccountNotice}
           />
-          </>
         )}
 
         {tab === 'audit' && (
           <AuditTrailTab
             audit={audit}
-            isSuperAdmin={isSuperAdmin}
+            canFullAudit={canSeeFullAudit}
             integrity={auditIntegrity}
             stats={auditStats}
             onRefresh={async () => {
@@ -2859,12 +3033,12 @@ export const AdminPage: React.FC<{
           />
         )}
 
-        {tab === 'settings' && isSuperAdmin && (
+        {tab === 'settings' && canSeeSettings && (
           <SettingsTab
             settings={simulatorSettings}
             onChangeSettings={setSimulatorSettings}
             onSaveSettings={handleSaveSettings}
-            isSuperAdmin={isSuperAdmin}
+            superAccess={superAccess}
             adminAccounts={adminAccounts}
             users={users}
             currentAdminUsername={currentAdminUsername}
@@ -3056,7 +3230,7 @@ export const AdminPage: React.FC<{
       <Modal
         open={quickAdjustOpen}
         onClose={() => setQuickAdjustOpen(false)}
-        title={`${isSuperAdmin ? 'Deposit, Adjust, or Overdraft Balance' : 'Deposit or Adjust Balance'} — ${selectedUser?.fullName || ''}`}
+        title={`${canOverdraft ? 'Deposit, Adjust, or Overdraft Balance' : 'Deposit or Adjust Balance'} — ${selectedUser?.fullName || ''}`}
         footer={
           <>
             <Btn variant="secondary" onClick={() => setQuickAdjustOpen(false)}>
@@ -3186,9 +3360,9 @@ export const AdminPage: React.FC<{
                   >
                     <option value="credit">Deposit / Credit Funds (+)</option>
                     <option value="debit">
-                      {isSuperAdmin ? 'Withdrawal / Overdraft Debit (−)' : 'Withdrawal / Charge (−)'}
+                      {canOverdraft ? 'Withdrawal / Overdraft Debit (−)' : 'Withdrawal / Charge (−)'}
                     </option>
-                    {isSuperAdmin && (
+                    {canOverdraft && (
                       <option value="overdraft-set">Overdraft / Set Exact Balance (=)</option>
                     )}
                   </SelectInput>
